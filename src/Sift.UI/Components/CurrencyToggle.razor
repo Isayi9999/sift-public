@@ -1,0 +1,49 @@
+@namespace Sift.UI.Components
+@using Sift.Core.Interfaces
+@implements IDisposable
+
+@inject ICurrencyDisplayService Currency
+
+@if (Currency.DivinePrice > 0)
+{
+    <div class="currency-toggle @SizeClass">
+        <button class="currency-toggle-seg @(Currency.IsDivinePrimary ? "" : "active")"
+                @onclick="OnToggle" @onclick:stopPropagation="true">
+            <img src="@(LocalIcon("chaos"))" class="currency-toggle-icon" alt="Chaos" />
+            <span>c</span>
+        </button>
+        <button class="currency-toggle-seg @(Currency.IsDivinePrimary ? "active" : "")"
+                @onclick="OnToggle" @onclick:stopPropagation="true">
+            <img src="@(LocalIcon("divine"))" class="currency-toggle-icon" alt="Divine" />
+            <span>div</span>
+        </button>
+    </div>
+}
+
+@code {
+    [Parameter] public bool Compact { get; set; }
+
+    private string SizeClass => Compact ? "currency-toggle-compact" : "";
+
+    private static string LocalIcon(string id) => $"_content/Sift.UI/img/{id}.png";
+
+    protected override void OnInitialized()
+    {
+        Currency.OnChanged += HandleChanged;
+    }
+
+    private void OnToggle()
+    {
+        Currency.Toggle();
+    }
+
+    private void HandleChanged()
+    {
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Currency.OnChanged -= HandleChanged;
+    }
+}

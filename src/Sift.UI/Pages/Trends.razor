@@ -1,0 +1,276 @@
+@page "/trends"
+@page "/currency"
+@page "/currency/trends"
+@namespace Sift.UI.Pages
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+
+@inject ITrendAdvisor TrendAdvisor
+@inject ICurrencyDisplayService CurrencyDisplay
+@inject SiftDbContext DbContext
+@implements IDisposable
+
+<div class="stash-page">
+    <h1 class="text-2xl font-bold text-zinc-100 mb-1">Currency Trends</h1>
+    <p class="text-sm text-zinc-500 mb-4">poe.ninja momentum signals for currency-style items</p>
+
+    @if (string.IsNullOrEmpty(_league))
+    {
+        <div class="text-zinc-500 text-sm">Select a league in Authorization first.</div>
+    }
+    else if (_loading)
+    {
+        <div class="text-zinc-400 text-sm">
+            <div class="loading-spinner loading-spinner-sm" style="display:inline-block;vertical-align:middle;margin-right:0.375rem"></div>
+            Loading trends...
+        </div>
+    }
+    else
+    {
+        <div class="stash-controls" style="margin-bottom: 1rem; display: flex; align-items: center; gap: 1rem;">
+            <button class="stash-btn stash-btn-primary" @onclick="RefreshData">Refresh</button>
+            <select class="stash-filter-select" @bind="_filterSignal">
+                <option value="">All Signals</option>
+                <option value="StrongBuy">Strong Buy</option>
+                <option value="Buy">Buy</option>
+                <option value="Hold">Hold</option>
+                <option value="Sell">Sell</option>
+                <option value="StrongSell">Strong Sell</option>
+            </select>
+            <Sift.UI.Components.CurrencyToggle Compact="true" />
+            @if (_lastUpdated is not null)
+            {
+                <span class="text-xs text-zinc-600">Updated @_lastUpdated.Value.ToLocalTime().ToString("HH:mm:ss")</span>
+            }
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="text-red-400 text-sm mb-4">@_error</div>
+        }
+
+        @if (_scored.Count > 0)
+        {
+            <div class="text-sm text-zinc-400 mb-4" style="display: flex; gap: 1.5rem;">
+                <span>@_scored.Count(s => s.Signal is TrendSignal.StrongBuy or TrendSignal.Buy) trending up</span>
+                <span>@_scored.Count(s => s.Signal == TrendSignal.Hold) flat</span>
+                <span>@_scored.Count(s => s.Signal is TrendSignal.Sell or TrendSignal.StrongSell) trending down</span>
+            </div>
+        }
+
+        @if (FilteredCurrencies.Count > 0)
+        {
+            <div class="stash-table">
+                <div class="stash-table-header">
+                    <span style="width:2rem;flex-shrink:0"></span>
+                    <span style="flex:1;min-width:0">Currency</span>
+                    <span style="width:3.5rem;flex-shrink:0;text-align:right">Value</span>
+                    <span style="width:5rem;flex-shrink:0;text-align:center">Signal</span>
+                    <span style="width:3rem;flex-shrink:0;text-align:right">7d</span>
+                    <span style="width:4rem;flex-shrink:0;text-align:center">Trend</span>
+                </div>
+                @foreach (var sc in FilteredCurrencies)
+                {
+                    <div class="stash-table-row" title="@sc.Reasoning">
+                        <span style="width:2rem;flex-shrink:0">
+                            @if (!string.IsNullOrEmpty(sc.Trend.Icon))
+                            {
+                                <img src="@ResolveIcon(sc.Trend.Icon)" class="stash-item-icon" alt="" />
+                            }
+                        </span>
+                        <span style="flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" class="text-zinc-200">@sc.Trend.CurrencyName</span>
+                        <span style="width:3.5rem;flex-shrink:0;text-align:right;white-space:nowrap">
+                            <span class="text-amber-500 font-semibold">@CurrencyDisplay.DisplayCost((decimal)sc.Trend.CurrentChaosValue)</span>
+                            <span class="text-zinc-500 text-xs">@CurrencyDisplay.PrimaryAlt</span>
+                        </span>
+                        <span style="width:5rem;flex-shrink:0;text-align:center">
+                            <span class="@SignalClass(sc.Signal) font-semibold text-sm">@SignalLabel(sc.Signal)</span>
+                        </span>
+                        <span style="width:3rem;flex-shrink:0;text-align:right">
+                            <span class="@(sc.Trend.RocPercent >= 0 ? "text-green-400" : "text-red-400") text-xs font-semibold" style="white-space:nowrap">
+                                @(sc.Trend.RocPercent >= 0 ? "+" : "")@sc.Trend.RocPercent.ToString("F0")%
+                            </span>
+                        </span>
+                        <span style="width:4rem;flex-shrink:0;text-align:center">
+                            @if (sc.Trend.SparklineData is { Length: > 1 })
+                            {
+                                <svg width="56" height="18" viewBox="0 0 56 18" style="display:inline-block;vertical-align:middle">
+                                    <polyline points="@BuildSparklinePath(sc.Trend.SparklineData)"
+                                              fill="none"
+                                              stroke="@(sc.Trend.RocPercent >= 0 ? "#4ade80" : "#f87171")"
+                                              stroke-width="1.5" />
+                                </svg>
+                            }
+                        </span>
+                    </div>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="text-zinc-500 text-sm">No currencies with sparkline data available.</div>
+        }
+    }
+</div>
+
+@code {
+    private string _league = string.Empty;
+    private bool _loading;
+    private string? _error;
+    private string _filterSignal = "";
+    private IReadOnlyList<ScoredCurrency> _scored = [];
+    private DateTimeOffset? _lastUpdated;
+    private CancellationTokenSource? _loadCts;
+    private bool _loadRequested;
+    private bool _loadStarted;
+    private bool _disposed;
+    private int _loadVersion;
+
+    private IReadOnlyList<ScoredCurrency> FilteredCurrencies =>
+        string.IsNullOrEmpty(_filterSignal)
+            ? _scored
+            : _scored.Where(s => s.Signal.ToString() == _filterSignal).ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        CurrencyDisplay.OnChanged += OnCurrencyChanged;
+
+        var setting = await DbContext.Settings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Key == "SelectedLeague");
+        if (setting is not null)
+            _league = setting.Value;
+
+        if (!string.IsNullOrEmpty(_league))
+            _loadRequested = true;
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_loadRequested && !_loadStarted)
+        {
+            _loadStarted = true;
+            _ = StartLoadData();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void OnCurrencyChanged()
+    {
+        if (!_disposed)
+            _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshData()
+    {
+        await StartLoadData();
+    }
+
+    private Task StartLoadData()
+    {
+        if (_disposed || string.IsNullOrEmpty(_league))
+            return Task.CompletedTask;
+
+        _loadCts?.Cancel();
+        _loadCts = new CancellationTokenSource();
+        var version = ++_loadVersion;
+        return LoadData(_league, version, _loadCts.Token);
+    }
+
+    private async Task LoadData(string league, int version, CancellationToken ct)
+    {
+        _loading = true;
+        _error = null;
+        await InvokeRenderAsync();
+        await Task.Delay(1, ct);
+
+        try
+        {
+            var scored = await TrendAdvisor.GetScoredCurrenciesAsync(league, ct);
+            ct.ThrowIfCancellationRequested();
+
+            if (_disposed || version != _loadVersion)
+                return;
+
+            _scored = scored;
+            _lastUpdated = DateTimeOffset.UtcNow;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && version == _loadVersion)
+                _error = $"Failed to load trends: {ex.Message}";
+        }
+        finally
+        {
+            if (!_disposed && version == _loadVersion)
+            {
+                _loading = false;
+                await InvokeRenderAsync();
+            }
+        }
+    }
+
+    private Task InvokeRenderAsync() =>
+        _disposed ? Task.CompletedTask : InvokeAsync(StateHasChanged);
+
+    private static string ResolveIcon(string url)
+    {
+        if (url.StartsWith('/'))
+            return $"https://web.poecdn.com{url}";
+        return url;
+    }
+
+    private static string SignalClass(TrendSignal signal) => signal switch
+    {
+        TrendSignal.StrongBuy => "text-green-400",
+        TrendSignal.Buy => "text-green-300",
+        TrendSignal.Hold => "text-zinc-400",
+        TrendSignal.Sell => "text-red-300",
+        TrendSignal.StrongSell => "text-red-400",
+        _ => "text-zinc-400"
+    };
+
+    private static string SignalLabel(TrendSignal signal) => signal switch
+    {
+        TrendSignal.StrongBuy => "Strong Buy",
+        TrendSignal.Buy => "Buy",
+        TrendSignal.Hold => "Hold",
+        TrendSignal.Sell => "Sell",
+        TrendSignal.StrongSell => "Strong Sell",
+        _ => "--"
+    };
+
+    private static string BuildSparklinePath(double[] data)
+    {
+        if (data.Length < 2) return "";
+
+        var min = data.Min();
+        var max = data.Max();
+        var range = max - min;
+        if (range < 0.001) range = 1;
+
+        var points = new List<string>();
+        for (var i = 0; i < data.Length; i++)
+        {
+            var x = 60.0 * i / (data.Length - 1);
+            var y = 20.0 - 18.0 * (data[i] - min) / range;
+            points.Add($"{x:F1},{y:F1}");
+        }
+
+        return string.Join(" ", points);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        CurrencyDisplay.OnChanged -= OnCurrencyChanged;
+    }
+}

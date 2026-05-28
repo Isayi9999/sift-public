@@ -1,0 +1,13 @@
+<Window x:Class="Sift.App.Windows.OverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:blazor="clr-namespace:Microsoft.AspNetCore.Components.WebView.Wpf;assembly=Microsoft.AspNetCore.Components.WebView.Wpf"
+        AllowsTransparency="True"
+        WindowStyle="None"
+        Topmost="True"
+        ShowInTaskbar="False"
+        Background="Transparent"
+        WindowState="Maximized">
+    <blazor:BlazorWebView x:Name="BlazorWebView"
+                          HostPage="wwwroot/overlay.html" />
+</Window>

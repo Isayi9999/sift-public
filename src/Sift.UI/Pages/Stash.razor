@@ -1,0 +1,711 @@
+@page "/stash"
+@namespace Sift.UI.Pages
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+@using Microsoft.EntityFrameworkCore
+@using System.Text.Json
+@using Sift.Data.Entities
+
+@inject ICurrencyDisplayService CurrencyDisplay
+@inject IClipboardMonitorService ClipboardMonitor
+@inject IScannerPricingService ScannerPricing
+@inject IStatDataService StatData
+@inject IHotkeyService HotkeyService
+@inject IOverlayStateService OverlayState
+@inject IOverlayWindowService OverlayWindow
+@inject SiftDbContext DbContext
+@inject ISessionCookieStorage SessionStorage
+@implements IDisposable
+
+<div class="stash-page">
+    <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.25rem">
+        <h1 class="text-2xl font-bold text-zinc-100" style="margin:0">Stash Scanner</h1>
+        @if (SessionStorage.HasSession())
+        {
+            <span class="auth-badge auth-badge-ok" title="Trade API session saved. Pseudo searches will use the pathofexile.com login cookie.">Session saved</span>
+        }
+        else
+        {
+            <span class="auth-badge auth-badge-warn" title="No Trade API session. Pseudo searches may hit lower complexity limits. Log in under Settings > Trade API.">Not logged in</span>
+        }
+    </div>
+
+    <div class="stash-capture-section">
+        <div class="stash-capture-header" style="display:flex;align-items:center;justify-content:space-between">
+            <div style="display:flex;align-items:center;gap:0.75rem">
+                <label class="scanner-toggle" style="margin:0">
+                    <input type="checkbox" @bind="_autoScan" @bind:after="OnAutoScanChanged" />
+                    <span class="text-sm text-zinc-300">Auto-scan</span>
+                </label>
+                <span class="text-sm text-zinc-500">@ClipboardMonitor.CapturedItems.Count items</span>
+                @if (ScannerPricing.IsProcessing)
+                {
+                    <div class="loading-spinner loading-spinner-sm" style="display:inline-block;vertical-align:middle"></div>
+                }
+                @if (ClipboardMonitor.CapturedItems.Count > 0)
+                {
+                    <button class="stash-btn stash-btn-ghost"
+                            @onclick="ClearCapture">Clear</button>
+                }
+            </div>
+            <div style="display:flex;align-items:center;gap:0.5rem">
+                <select class="stash-filter-select" style="width:auto"
+                        value="@_scannerHotkey" @onchange="OnScannerHotkeyChanged"
+                        title="Scanner Hotkey">
+                    @foreach (var key in HotkeyService.AvailableKeys)
+                    {
+                        <option value="@key">@key</option>
+                    }
+                </select>
+                <button class="scanner-settings-btn" @onclick="() => _showSettings = !_showSettings"
+                        title="Scanner Settings">
+                    &#9881;
+                </button>
+            </div>
+        </div>
+
+        @if (_showSettings)
+        {
+            <div class="scanner-settings-panel">
+                <div class="scanner-settings-row">
+                    <label class="text-sm text-zinc-400">Stat Threshold</label>
+                    <input type="range" class="scanner-slider" min="50" max="100" step="5"
+                           value="@_statThreshold"
+                           @onchange="OnStatThresholdChanged" />
+                    <span class="text-sm text-zinc-300">@_statThreshold%</span>
+                </div>
+                <div class="scanner-settings-row">
+                    <label class="scanner-toggle">
+                        <input type="checkbox" @bind="_weightedResistances" @bind:after="SaveSettings" />
+                        <span class="text-sm text-zinc-300">Pseudo Resistances</span>
+                    </label>
+                    <label class="scanner-toggle">
+                        <input type="checkbox" @bind="_weightedAttributes" @bind:after="SaveSettings" />
+                        <span class="text-sm text-zinc-300">Pseudo Attributes</span>
+                    </label>
+                </div>
+                <div class="scanner-settings-row">
+                    <label class="scanner-toggle" title="Only show instant buyout listings (filters out in-person trade listings)">
+                        <input type="checkbox" checked disabled />
+                        <span class="text-sm text-zinc-300">Instant Buyout Only</span>
+                    </label>
+                    <label class="scanner-toggle" title="Filter by rarity for normal/magic items">
+                        <input type="checkbox" @bind="_matchRarity" @bind:after="SaveSettings" />
+                        <span class="text-sm text-zinc-300">Match Rarity (white/magic)</span>
+                    </label>
+                    <label class="scanner-toggle" title="Filter by base type for normal/magic items">
+                        <input type="checkbox" @bind="_matchBaseType" @bind:after="SaveSettings" />
+                        <span class="text-sm text-zinc-300">Match Base Type (white/magic)</span>
+                    </label>
+                </div>
+                <div class="scanner-settings-row">
+                    <label class="scanner-toggle" title="Automatically retry with lower threshold when no results found">
+                        <input type="checkbox" @bind="_autoLowerThreshold" @bind:after="SaveSettings" />
+                        <span class="text-sm text-zinc-300">Auto-Lower Threshold</span>
+                    </label>
+                </div>
+                <div class="scanner-settings-row" style="flex-wrap:wrap;gap:0.5rem" title="Minimum value per currency to trigger toast + sound alert">
+                    <label class="text-sm text-zinc-400" style="width:100%">Alert Thresholds</label>
+                    <div class="alert-threshold-row">
+                        <div class="alert-threshold-item" title="Exalted Orb">
+                            <img src="@GetCurrencyIconUrl("exalted")" class="alert-currency-icon" alt="exalted" />
+                            <input type="number" class="alert-threshold-input" min="0" step="1"
+                                   value="@_alertExalted" @onchange="OnAlertExaltedChanged" />
+                        </div>
+                        <div class="alert-threshold-item" title="Chaos Orb">
+                            <img src="@GetCurrencyIconUrl("chaos")" class="alert-currency-icon" alt="chaos" />
+                            <input type="number" class="alert-threshold-input" min="0" step="5"
+                                   value="@_alertChaos" @onchange="OnAlertChaosChanged" />
+                        </div>
+                        <div class="alert-threshold-item" title="Orb of Annulment">
+                            <img src="@GetCurrencyIconUrl("annul")" class="alert-currency-icon" alt="annul" />
+                            <input type="number" class="alert-threshold-input" min="0" step="1"
+                                   value="@_alertAnnul" @onchange="OnAlertAnnulChanged" />
+                        </div>
+                        <div class="alert-threshold-item" title="Divine Orb">
+                            <img src="@GetCurrencyIconUrl("divine")" class="alert-currency-icon" alt="divine" />
+                            <input type="number" class="alert-threshold-input" min="0" step="1"
+                                   value="@_alertDivine" @onchange="OnAlertDivineChanged" />
+                        </div>
+                    </div>
+                </div>
+                <div class="scanner-settings-row">
+                    <label class="text-sm text-zinc-400">Toast Duration</label>
+                    <input type="range" class="scanner-slider" min="0" max="30" step="1"
+                           value="@_toastDuration"
+                           @onchange="OnToastDurationChanged" />
+                    <span class="text-sm text-zinc-300">@(_toastDuration == 0 ? "Keep" : $"{_toastDuration}s")</span>
+                </div>
+                <div class="scanner-settings-row">
+                    <label class="scanner-toggle">
+                        <input type="checkbox" @bind="_soundAlerts" @bind:after="SaveSettings" />
+                        <span class="text-sm text-zinc-300">Sound Alerts</span>
+                    </label>
+                </div>
+                <div class="scanner-settings-row" style="flex-direction:column;align-items:stretch">
+                    <label class="text-sm text-zinc-400">Excluded Mods</label>
+                    <div class="scanner-chip-list">
+                        @foreach (var mod in _excludedMods)
+                        {
+                            <span class="scanner-chip">
+                                <span class="scanner-chip-text" title="@mod.Text">@TruncateMod(mod.Text)</span>
+                                <span class="scanner-chip-remove" @onclick="() => RemoveExcludedMod(mod)">&#10005;</span>
+                            </span>
+                        }
+                    </div>
+                    <div class="scanner-search-wrapper">
+                        <input type="text" class="scanner-search-input" placeholder="Search mods to exclude..."
+                               @bind="_excludeSearch" @bind:event="oninput" @bind:after="OnExcludeSearchChanged" />
+                        @if (_excludeSearchResults.Count > 0)
+                        {
+                            <div class="scanner-search-dropdown">
+                                @foreach (var result in _excludeSearchResults.Take(10))
+                                {
+                                    <div class="scanner-search-option" @onclick="() => AddExcludedMod(result)">
+                                        @result.Text
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+
+        @{
+            var pricedCount = ScannerPricing.Results.Count;
+            var currencyTotals = ScannerPricing.Results.Values
+                .GroupBy(r => r.ListingCurrency)
+                .Select(g => (Currency: g.Key, Total: g.Sum(r => r.ListingAmount)))
+                .OrderByDescending(g => g.Total)
+                .ToList();
+        }
+        @if (pricedCount > 0)
+        {
+            <div class="text-sm text-zinc-400 stash-totals-bar" style="margin-bottom:0.5rem">
+                <span>Total:</span>
+                @foreach (var (currency, total) in currencyTotals)
+                {
+                    <span class="stash-total-item">
+                        <span class="text-amber-500 font-semibold">@FormatAmount(total)</span>
+                        @RenderListingCurrencyIcon(currency)
+                    </span>
+                }
+                <span class="text-zinc-500 text-xs">&middot; @pricedCount / @ClipboardMonitor.CapturedItems.Count priced</span>
+            </div>
+        }
+
+        @if (ClipboardMonitor.CapturedItems.Count == 0)
+        {
+            <div class="stash-empty-state">
+                <div class="stash-empty-icon">&#128270;</div>
+                <div class="stash-empty-title">No items scanned yet</div>
+                <div class="stash-empty-hint">Press <kbd>@_scannerHotkey</kbd> in-game while hovering an item to add it to the pricing queue</div>
+            </div>
+        }
+
+        @if (ClipboardMonitor.CapturedItems.Count > 0)
+        {
+            <div class="stash-table">
+                <div class="stash-table-header">
+                    <span class="stash-col-icon"></span>
+                    <span class="stash-col-name">Item</span>
+                    <span class="stash-col-value">Value</span>
+                    <span class="stash-col-confidence">Conf.</span>
+                    <span class="stash-col-action"></span>
+                </div>
+                @foreach (var captured in ClipboardMonitor.CapturedItems.Reverse())
+                {
+                    ScannerPricing.Results.TryGetValue(captured.RawTextHash, out var result);
+                    var isPricing = ScannerPricing.CurrentlyPricingHash == captured.RawTextHash;
+
+                    <div class="stash-table-row">
+                        <span class="stash-col-icon">
+                            @if (result?.Icon is not null)
+                            {
+                                <img src="@result.Icon" class="stash-item-icon" alt="@(captured.Item.TypeLine)" />
+                            }
+                        </span>
+                        <span class="stash-col-name">
+                            <span class="stash-item-name @GetRarityClass(captured.Item.Rarity)">
+                                @(captured.Item.Name != captured.Item.TypeLine ? captured.Item.Name : captured.Item.TypeLine)
+                            </span>
+                            @if (captured.Item.Name != captured.Item.TypeLine)
+                            {
+                                <span class="stash-item-type">@captured.Item.TypeLine</span>
+                            }
+                        </span>
+                        <span class="stash-col-value">
+                            @if (result is not null && !string.IsNullOrEmpty(result.TradeUrl))
+                            {
+                                <a href="@result.TradeUrl" target="_blank" class="stash-value-link">
+                                    <span class="text-amber-500 font-semibold">@FormatAmount(result.ListingAmount)</span>
+                                    @RenderListingCurrencyIcon(result.ListingCurrency)
+                                </a>
+                            }
+                            else if (result is not null)
+                            {
+                                <span class="text-amber-500 font-semibold">@FormatAmount(result.ListingAmount)</span>
+                                @RenderListingCurrencyIcon(result.ListingCurrency)
+                            }
+                            else if (isPricing)
+                            {
+                                <div class="loading-spinner loading-spinner-sm"></div>
+                            }
+                            else
+                            {
+                                <span class="text-zinc-500">-</span>
+                            }
+                        </span>
+                        <span class="stash-col-confidence">
+                            @if (result is not null)
+                            {
+                                <span class="confidence-badge confidence-@result.Confidence.ToLowerInvariant()"
+                                      title="@result.SearchNote">@result.Confidence</span>
+                                @if (result.ThresholdLowered && result.LoweredThresholdPercent.HasValue)
+                                {
+                                    <span class="text-yellow-500 text-xs" title="Stat threshold was automatically lowered">@result.LoweredThresholdPercent%</span>
+                                }
+                                @if (result.SearchNote?.StartsWith("Error") == true)
+                                {
+                                    <span class="text-red-400 text-xs" title="@result.SearchNote">!</span>
+                                }
+                            }
+                            else if (isPricing)
+                            {
+                                <span class="text-zinc-500 text-xs">...</span>
+                            }
+                            else
+                            {
+                                <span class="text-zinc-500">-</span>
+                            }
+                        </span>
+                        <span class="stash-col-action">
+                            @if (result?.Context is not null)
+                            {
+                                <button class="stash-action-btn" title="Open in Trade Popup"
+                                        @onclick="() => OpenInTradePopup(result.Context)">&#128269;</button>
+                            }
+                            <button class="stash-action-btn stash-action-delete" title="Remove"
+                                    @onclick="() => RemoveItem(captured.RawTextHash)">&#10005;</button>
+                        </span>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private string _league = string.Empty;
+
+    private bool _showSettings;
+    private bool _autoScan = true;
+    private string _scannerHotkey = "F3";
+    private int _statThreshold = 90;
+    private bool _weightedResistances;
+    private bool _weightedAttributes;
+    private bool _matchRarity;
+    private bool _matchBaseType;
+    private bool _autoLowerThreshold = true;
+    private int _alertChaos = 50;
+    private int _alertExalted = 5;
+    private int _alertDivine = 1;
+    private int _alertAnnul = 1;
+    private int _toastDuration = 10;
+    private bool _soundAlerts = true;
+    private List<ExcludedMod> _excludedMods = [];
+    private string _excludeSearch = string.Empty;
+    private List<ExcludedMod> _excludeSearchResults = [];
+    private bool _disposed;
+
+    protected override Task OnInitializedAsync()
+    {
+        CurrencyDisplay.OnChanged += OnStateChanged;
+        ScannerPricing.StateChanged += OnStateChanged;
+        ClipboardMonitor.StateChanged += OnStateChanged;
+
+        _ = InitializePageAsync();
+        return Task.CompletedTask;
+    }
+
+    private async Task InitializePageAsync()
+    {
+        try
+        {
+            var setting = await DbContext.Settings.FirstOrDefaultAsync(s => s.Key == "SelectedLeague");
+            if (setting is not null)
+                _league = setting.Value;
+
+            await LoadSettings();
+
+            if (_autoScan && !ClipboardMonitor.IsCapturing)
+                ClipboardMonitor.Start();
+        }
+        catch
+        {
+        }
+        finally
+        {
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnStateChanged()
+    {
+        if (!_disposed)
+            InvokeAsync(StateHasChanged);
+    }
+
+    private async Task OnAutoScanChanged()
+    {
+        await SaveSettings();
+        await ScannerPricing.ReloadSettingsAsync();
+        if (_autoScan)
+        {
+            if (!ClipboardMonitor.IsCapturing)
+                ClipboardMonitor.Start();
+            ScannerPricing.OnItemCaptured();
+        }
+    }
+
+    private void OpenInTradePopup(PriceCheckContext context)
+    {
+        OverlayState.ShowFilters(context);
+        OverlayWindow.ShowCentered();
+    }
+
+    private void RemoveItem(string hash)
+    {
+        ClipboardMonitor.Remove(hash);
+        ScannerPricing.RemoveResult(hash);
+    }
+
+    private void ClearCapture()
+    {
+        ClipboardMonitor.Clear();
+        ScannerPricing.ClearResults();
+    }
+
+    private async Task OnScannerHotkeyChanged(ChangeEventArgs e)
+    {
+        var key = e.Value?.ToString();
+        if (string.IsNullOrEmpty(key)) return;
+
+        if (HotkeyService.SetScannerHotkey(key))
+        {
+            _scannerHotkey = key;
+            await SaveSetting("ScannerHotkey", key);
+        }
+    }
+
+    private async Task LoadSettings()
+    {
+        var settings = await DbContext.Settings
+            .AsNoTracking()
+            .ToDictionaryAsync(s => s.Key, s => s.Value);
+
+        if (settings.TryGetValue("ScannerAutoScan", out var autoScan))
+            _autoScan = autoScan != "false";
+
+        _scannerHotkey = HotkeyService.ScannerHotkey;
+
+        if (settings.TryGetValue("ScannerStatThreshold", out var threshold) && int.TryParse(threshold, out var t))
+            _statThreshold = t;
+
+        if (settings.TryGetValue("ScannerWeightedResistances", out var wr))
+            _weightedResistances = wr == "true";
+
+        if (settings.TryGetValue("ScannerWeightedAttributes", out var wa))
+            _weightedAttributes = wa == "true";
+
+        if (settings.TryGetValue("ScannerMatchRarity", out var mr))
+            _matchRarity = mr == "true";
+
+        if (settings.TryGetValue("ScannerMatchBaseType", out var mbt))
+            _matchBaseType = mbt == "true";
+
+        if (settings.TryGetValue("ScannerAutoLowerThreshold", out var alt))
+            _autoLowerThreshold = alt != "false";
+
+        if (settings.TryGetValue("ScannerAlertChaos", out var ac) && int.TryParse(ac, out var acVal)) _alertChaos = acVal;
+        if (settings.TryGetValue("ScannerAlertExalted", out var ae) && int.TryParse(ae, out var aeVal)) _alertExalted = aeVal;
+        if (settings.TryGetValue("ScannerAlertDivine", out var ad) && int.TryParse(ad, out var adVal)) _alertDivine = adVal;
+        if (settings.TryGetValue("ScannerAlertAnnul", out var aa) && int.TryParse(aa, out var aaVal)) _alertAnnul = aaVal;
+
+        if (settings.TryGetValue("ScannerToastDuration", out var td) && int.TryParse(td, out var tdVal))
+            _toastDuration = tdVal;
+        OverlayWindow.ToastDurationSeconds = _toastDuration;
+
+        if (settings.TryGetValue("ScannerSoundAlerts", out var sa))
+            _soundAlerts = sa != "false";
+        OverlayWindow.SoundEnabled = _soundAlerts;
+
+        if (settings.TryGetValue("ScannerExcludedMods", out var excluded))
+        {
+            _excludedMods = DeserializeExcludedMods(excluded) ?? [];
+        }
+        else
+        {
+            _excludedMods = GetDefaultExcludedMods();
+            await SaveExcludedMods();
+        }
+    }
+
+    private async Task SaveSettings()
+    {
+        var settings = new Dictionary<string, string>
+        {
+            ["ScannerAutoScan"] = _autoScan ? "true" : "false",
+            ["ScannerStatThreshold"] = _statThreshold.ToString(),
+            ["ScannerWeightedResistances"] = _weightedResistances ? "true" : "false",
+            ["ScannerWeightedAttributes"] = _weightedAttributes ? "true" : "false",
+            ["ScannerMatchRarity"] = _matchRarity ? "true" : "false",
+            ["ScannerMatchBaseType"] = _matchBaseType ? "true" : "false",
+            ["ScannerAutoLowerThreshold"] = _autoLowerThreshold ? "true" : "false",
+            ["ScannerAlertChaos"] = _alertChaos.ToString(),
+            ["ScannerAlertExalted"] = _alertExalted.ToString(),
+            ["ScannerAlertDivine"] = _alertDivine.ToString(),
+            ["ScannerAlertAnnul"] = _alertAnnul.ToString(),
+            ["ScannerToastDuration"] = _toastDuration.ToString(),
+            ["ScannerSoundAlerts"] = _soundAlerts ? "true" : "false",
+        };
+
+        var existing = await DbContext.Settings
+            .Where(s => settings.Keys.Contains(s.Key))
+            .ToDictionaryAsync(s => s.Key);
+
+        foreach (var (key, value) in settings)
+        {
+            if (existing.TryGetValue(key, out var entity))
+                entity.Value = value;
+            else
+                DbContext.Settings.Add(new SettingEntity { Key = key, Value = value });
+        }
+
+        await DbContext.SaveChangesAsync();
+        OverlayWindow.ToastDurationSeconds = _toastDuration;
+        OverlayWindow.SoundEnabled = _soundAlerts;
+        await ScannerPricing.ReloadSettingsAsync();
+    }
+
+    private async Task OnStatThresholdChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val))
+        {
+            _statThreshold = val;
+            await SaveSettings();
+        }
+    }
+
+    private async Task OnAlertChaosChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val) && val >= 0)
+            _alertChaos = val;
+        await SaveSettings();
+    }
+
+    private async Task OnAlertExaltedChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val) && val >= 0)
+            _alertExalted = val;
+        await SaveSettings();
+    }
+
+    private async Task OnAlertDivineChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val) && val >= 0)
+            _alertDivine = val;
+        await SaveSettings();
+    }
+
+    private async Task OnAlertAnnulChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val) && val >= 0)
+            _alertAnnul = val;
+        await SaveSettings();
+    }
+
+    private async Task OnToastDurationChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var val))
+        {
+            _toastDuration = val;
+            await SaveSettings();
+        }
+    }
+
+    private void OnExcludeSearchChanged()
+    {
+        if (string.IsNullOrWhiteSpace(_excludeSearch))
+        {
+            _excludeSearchResults.Clear();
+            return;
+        }
+
+        var results = StatData.SearchStats(_excludeSearch)
+            .Where(s => _excludedMods.All(m => m.StatId != s.StatId))
+            .Take(10)
+            .Select(s => new ExcludedMod(s.StatId, s.Text))
+            .ToList();
+
+        _excludeSearchResults = results;
+    }
+
+    private async Task AddExcludedMod(ExcludedMod mod)
+    {
+        _excludedMods.Add(mod);
+        _excludeSearch = string.Empty;
+        _excludeSearchResults.Clear();
+        await SaveExcludedMods();
+    }
+
+    private async Task RemoveExcludedMod(ExcludedMod mod)
+    {
+        _excludedMods.Remove(mod);
+        await SaveExcludedMods();
+    }
+
+    private async Task SaveExcludedMods()
+    {
+        var json = JsonSerializer.Serialize(_excludedMods);
+        await SaveSetting("ScannerExcludedMods", json);
+        await ScannerPricing.ReloadSettingsAsync();
+    }
+
+    private async Task SaveSetting(string key, string value)
+    {
+        var setting = await DbContext.Settings.FirstOrDefaultAsync(s => s.Key == key);
+        if (setting is not null)
+            setting.Value = value;
+        else
+            DbContext.Settings.Add(new SettingEntity { Key = key, Value = value });
+        await DbContext.SaveChangesAsync();
+    }
+
+    private static List<ExcludedMod> GetDefaultExcludedMods() =>
+    [
+        new("explicit.stat_803737631", "+# to Accuracy Rating"),
+        new("explicit.stat_1263695895", "#% increased Light Radius"),
+        new("explicit.stat_789117908", "#% increased Mana Regeneration Rate"),
+        new("explicit.stat_1443060084", "#% increased Stun Threshold"),
+        new("explicit.stat_2062174346", "#% reduced Stun Duration"),
+        new("explicit.stat_3767873853", "+# to Knockback Distance"),
+        new("explicit.stat_3767873854", "Reflects # Physical Damage to Melee Attackers"),
+        new("explicit.stat_3917489142", "#% increased Rarity of Items found"),
+        new("explicit.stat_3639275092", "#% reduced Attribute Requirements"),
+    ];
+
+    private static string TruncateMod(string text) =>
+        text.Length > 20 ? text[..17] + "..." : text;
+
+    private record ExcludedMod(string StatId, string Text);
+
+
+    private static readonly HashSet<string> LocalIconIds = new() { "exalted", "chaos", "divine", "annul" };
+
+    private static string? GetLocalIconUrl(string currencyId) =>
+        LocalIconIds.Contains(currencyId) ? $"_content/Sift.UI/img/{currencyId}.png" : null;
+
+    private string GetCurrencyIconUrl(string currencyId)
+    {
+        var local = GetLocalIconUrl(currencyId);
+        if (local is not null) return local;
+        var path = StatData.GetCurrencyImageUrl(currencyId);
+        if (path is not null && path.StartsWith('/'))
+            return $"https://web.poecdn.com{path}";
+        return path ?? "";
+    }
+
+    private static string FormatAmount(double amount) =>
+        amount >= 1 ? amount.ToString("N0") : amount.ToString("0.#");
+
+    private RenderFragment RenderListingCurrencyIcon(string currencyId) => builder =>
+    {
+        var iconUrl = GetLocalIconUrl(currencyId);
+        if (iconUrl is null)
+        {
+            var path = StatData.GetCurrencyImageUrl(currencyId);
+            iconUrl = path is not null && path.StartsWith('/')
+                ? $"https://web.poecdn.com{path}"
+                : path;
+        }
+        if (!string.IsNullOrEmpty(iconUrl))
+        {
+            builder.OpenElement(0, "img");
+            builder.AddAttribute(1, "src", iconUrl);
+            builder.AddAttribute(2, "class", "stash-currency-icon");
+            builder.AddAttribute(3, "alt", currencyId);
+            builder.CloseElement();
+        }
+        else
+        {
+            builder.OpenElement(0, "span");
+            builder.AddAttribute(1, "class", "text-zinc-500 text-xs");
+            builder.AddContent(2, currencyId);
+            builder.CloseElement();
+        }
+    };
+
+    private static string GetItemClassIcon(ParsedItem item)
+    {
+        var slug = item.ItemClass switch
+        {
+            "Body Armour" or "Body Armours" => "body-armour",
+            "Helmet" or "Helmets" => "helmet",
+            "Gloves" => "gloves",
+            "Boots" => "boots",
+            "Shield" or "Shields" => "shield",
+            "Ring" or "Rings" => "ring",
+            "Amulet" or "Amulets" => "amulet",
+            "Belt" or "Belts" => "belt",
+            "One Hand Sword" or "One Hand Swords" => "one-hand-sword",
+            "Two Hand Sword" or "Two Hand Swords" => "two-hand-sword",
+            "One Hand Mace" or "One Hand Maces" => "one-hand-mace",
+            "Two Hand Mace" or "Two Hand Maces" => "two-hand-mace",
+            "Sceptre" or "Sceptres" => "sceptre",
+            "Flail" or "Flails" => "flail",
+            "Quarterstaff" or "Quarterstaves" => "quarterstaff",
+            "Spear" or "Spears" => "spear",
+            "Bow" or "Bows" => "bow",
+            "Crossbow" or "Crossbows" => "crossbow",
+            "Staff" or "Staves" => "staff",
+            "Wand" or "Wands" => "wand",
+            "Warstaff" or "Warstaves" => "warstaff",
+            "Quiver" or "Quivers" => "quiver",
+            "Focus" or "Foci" => "focus",
+            "Flask" or "Flasks" or "Life Flasks" or "Mana Flasks" => "flask",
+            "Waystone" or "Waystones" => "waystone",
+            "Jewel" or "Jewels" => "jewel",
+            _ => item.Rarity switch
+            {
+                ItemRarity.Currency => "currency",
+                ItemRarity.Gem => "gem",
+                ItemRarity.DivinationCard => "divination-card",
+                _ => "unknown"
+            }
+        };
+        return $"_content/Sift.UI/img/items/{slug}.png";
+    }
+
+    private static string GetRarityClass(ItemRarity rarity) => rarity switch
+    {
+        ItemRarity.Unique => "rarity-unique",
+        ItemRarity.Rare => "rarity-rare",
+        ItemRarity.Magic => "rarity-magic",
+        ItemRarity.Currency => "rarity-currency",
+        ItemRarity.Gem => "rarity-gem",
+        ItemRarity.DivinationCard => "rarity-divcard",
+        _ => ""
+    };
+
+    public void Dispose()
+    {
+        _disposed = true;
+        CurrencyDisplay.OnChanged -= OnStateChanged;
+        ScannerPricing.StateChanged -= OnStateChanged;
+        ClipboardMonitor.StateChanged -= OnStateChanged;
+    }
+}

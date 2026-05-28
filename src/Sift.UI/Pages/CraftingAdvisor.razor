@@ -1,0 +1,2461 @@
+@page "/crafting"
+@namespace Sift.UI.Pages
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+
+@using System.Net.Http
+@using System.Text.RegularExpressions
+@using Sift.Data
+@using Sift.Data.Entities
+@using Microsoft.EntityFrameworkCore
+
+@inject ICraftingDataService CraftingData
+@inject ICraftingItemAnalyzer ItemAnalyzer
+@inject ICraftingRecipePlanner Planner
+@inject ITradeApiClient TradeApi
+@inject IStatDataService StatData
+@inject IPricingCacheRepository PricingCache
+@inject ICraftingPresetService PresetService
+@inject ICurrencyDisplayService CurrencyDisplay
+@inject IBaseItemDataService BaseItemData
+@inject SiftDbContext DbContext
+
+<div class="craft-page">
+    <h1 class="text-2xl font-bold text-zinc-100 mb-1">Crafting Advisor</h1>
+
+    @if (!CraftingData.IsInitialized)
+    {
+        <div class="craft-section">
+            @if (_loading)
+            {
+                <div style="display:flex;align-items:center;gap:0.5rem">
+                    <div class="loading-spinner loading-spinner-sm"></div>
+                    <span class="text-sm text-zinc-400">Loading crafting data from RePoE...</span>
+                </div>
+            }
+            else
+            {
+                <p class="text-sm text-zinc-400" style="margin-bottom:0.5rem">Crafting data not loaded.</p>
+                <button class="stash-btn stash-btn-primary" @onclick="InitializeData">Load Data</button>
+            }
+        </div>
+    }
+    else
+    {
+        @if (!CraftingData.HasMarketPrices)
+        {
+            <div class="craft-warning-banner">
+                Prices are estimated — poe.ninja data not loaded.
+                @if (string.IsNullOrEmpty(_league))
+                {
+                    <span>Select a league on the Settings page first.</span>
+                }
+                else
+                {
+                    <button class="craft-warning-retry" @onclick="RetryMarketPrices">Retry</button>
+                }
+            </div>
+        }
+
+        @if (_plannerCompact && _craftableItem is not null)
+        {
+            <div class="craft-planner-compact">
+                <div class="craft-planner-item">
+                    <span class="craft-item-name">@_craftableItem.BaseName</span>
+                    <span class="craft-item-meta">
+                        @_craftableItem.Rarity · ilvl @_craftableItem.ItemLevel ·
+                        P @_craftableItem.Prefixes.Count/@_craftableItem.MaxPrefixes ·
+                        S @_craftableItem.Suffixes.Count/@_craftableItem.MaxSuffixes
+                    </span>
+                </div>
+                <div class="craft-planner-goals">
+                    @foreach (var g in _goal.DesiredMods)
+                    {
+                        <span class="craft-goal-chip @(g.SlotType == ModSlotType.Prefix ? "prefix" : "suffix")">
+                            @(g.SlotType == ModSlotType.Prefix ? "P" : "S")
+                            @if (IsLichGoal(g)) { <span class="craft-goal-tier craft-goal-tier-lich">Li</span> }
+                            else if (g.MinTier.HasValue) { <span class="craft-goal-tier">T@(GetDisplayTier(g))</span> }
+                            @CleanModText(g.DisplayText ?? g.ModGroup)
+                        </span>
+                    }
+                    @foreach (var g in _goal.OptionalPool)
+                    {
+                        <span class="craft-goal-chip pool @(g.SlotType == ModSlotType.Prefix ? "prefix" : "suffix")">
+                            ~@(g.SlotType == ModSlotType.Prefix ? "P" : "S")
+                            @if (g.MinTier.HasValue) { <span class="craft-goal-tier">T@(GetDisplayTier(g))+</span> }
+                            @CleanModText(g.DisplayText ?? g.ModGroup)
+                        </span>
+                    }
+                </div>
+                <div class="craft-planner-actions">
+                    <button class="craft-compact-btn" @onclick="ExpandPlanner">Edit</button>
+                    <button class="craft-compact-btn" @onclick="ClearItem">Clear</button>
+                </div>
+            </div>
+        }
+
+        @if (!_plannerCompact)
+        {
+        <div class="craft-section">
+            <div class="craft-section-header">Your Item</div>
+
+            @if (_craftableItem is null)
+            {
+                <div class="craft-input-tabs">
+                    <button class="craft-input-tab @(_inputMode == "paste" ? "active" : "")" @onclick='() => _inputMode = "paste"'>Paste Item</button>
+                    <button class="craft-input-tab @(_inputMode == "base" ? "active" : "")" @onclick='() => _inputMode = "base"'>Pick Base</button>
+                    <button class="craft-input-tab @(_inputMode == "saved" ? "active" : "")" @onclick="ShowSavedPresets">Saved</button>
+                </div>
+
+                @if (_inputMode == "saved")
+                {
+                    <div class="craft-presets">
+                        @if (_presets.Count == 0)
+                        {
+                            <p class="text-sm text-zinc-500" style="margin:0.5rem 0">No saved presets. Configure a base + mods, then save.</p>
+                        }
+                        else
+                        {
+                            @foreach (var classGroup in _presets.GroupBy(p => p.ItemClass))
+                            {
+                                <div class="craft-preset-class">
+                                    <div class="craft-preset-class-header">@classGroup.Key</div>
+                                    @foreach (var baseGroup in classGroup.GroupBy(p => p.BaseName))
+                                    {
+                                        <div class="craft-preset-base">
+                                            <div class="craft-preset-base-header">@baseGroup.Key</div>
+                                            @foreach (var preset in baseGroup)
+                                            {
+                                                <div class="craft-preset-item">
+                                                    <button class="craft-preset-load" @onclick="() => LoadPresetAsync(preset)" title="Load preset">
+                                                        <span class="craft-preset-name">@preset.Name</span>
+                                                        <span class="craft-preset-meta">@preset.Mods.Count mods@(preset.PoolMods.Count > 0 ? $" +{preset.PoolMods.Count} pool" : "") · ilvl @preset.ItemLevel</span>
+                                                    </button>
+                                                    <button class="craft-preset-delete" @onclick="() => DeletePresetAsync(preset)" title="Delete">&times;</button>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+                }
+                else if (_inputMode == "paste")
+                {
+                    <p class="text-sm text-zinc-500" style="margin-bottom:0.5rem">
+                        Hover over an item in POE2, press Ctrl+C, then paste here.
+                    </p>
+                    <textarea @bind="_clipboardInput" rows="6" placeholder="Paste item text..."
+                              class="craft-textarea"></textarea>
+                    <div style="display:flex;align-items:center;gap:0.75rem;margin-top:0.5rem">
+                        <button class="stash-btn stash-btn-primary" @onclick="AnalyzeItemAsync">Analyze Item</button>
+                        <label class="craft-white-base-label">
+                            <input type="checkbox" @bind="_useWhiteBase" />
+                            Start from white base
+                        </label>
+                        @if (_parseError is not null)
+                        {
+                            <span class="text-sm text-red-400">@_parseError</span>
+                        }
+                    </div>
+                    @if (_useWhiteBase)
+                    {
+                        <div class="craft-base-picker-row" style="margin-top:0.5rem">
+                            @RenderBaseMarketProfileFields()
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="craft-base-picker">
+                        <div class="craft-base-picker-row">
+                            <div class="craft-base-picker-field">
+                                <label>Item Class</label>
+                                <select class="craft-select" @bind="_selectedItemClass" @bind:after="FilterBases">
+                                    <option value="">-- Select --</option>
+                                    @foreach (var cls in _allItemClasses)
+                                    {
+                                        <option value="@cls">@cls</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="craft-base-picker-field" style="flex:2">
+                                <label>Base Item</label>
+                                <div class="craft-base-dropdown">
+                                    @if (_baseDropdownOpen)
+                                    {
+                                        <div class="craft-base-backdrop" @onclick="CloseBaseDropdown"></div>
+                                        <input class="craft-base-search" type="text" placeholder="Search bases..."
+                                               @bind="_baseSearch" @bind:event="oninput"
+                                               @onkeydown="OnBaseSearchKeyDown" @ref="_baseSearchRef" />
+                                        @if (_defenseChips.Count > 1)
+                                        {
+                                            <div class="craft-base-chips">
+                                                @foreach (var chip in _defenseChips)
+                                                {
+                                                    <button class="craft-base-chip @(chip.Active ? "active" : "")"
+                                                            @onclick="() => ToggleDefenseChip(chip)">@chip.Label</button>
+                                                }
+                                            </div>
+                                        }
+                                        <div class="craft-base-panel">
+                                            @foreach (var group in GetGroupedBases())
+                                            {
+                                                <div class="craft-base-group">@group.Label (@group.Items.Count)</div>
+                                                @foreach (var item in group.Items)
+                                                {
+                                                    <div class="craft-base-row @(item.Base.Id == _selectedBaseId ? "selected" : "")"
+                                                         @onclick="() => SelectBase(item.Base)">
+                                                        @if (item.Rank > 0)
+                                                        {
+                                                            <span class="craft-base-tier craft-base-tier-@(Math.Min(item.Rank, 4))">T@(item.Rank)</span>
+                                                        }
+                                                        <span class="craft-base-name-col">
+                                                            <span class="craft-base-name">@item.Base.Name</span>
+                                                            @if (item.Base.Implicits.Count > 0)
+                                                            {
+                                                                <span class="craft-base-implicit">@string.Join(" / ", item.Base.Implicits)</span>
+                                                            }
+                                                        </span>
+                                                        @if (!string.IsNullOrEmpty(item.StatDisplay))
+                                                        {
+                                                            <span class="craft-base-stats">@item.StatDisplay</span>
+                                                        }
+                                                        <span class="craft-base-ilvl">i@(item.Base.DropLevel)</span>
+                                                    </div>
+                                                }
+                                            }
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <button class="craft-base-trigger" disabled="@string.IsNullOrEmpty(_selectedItemClass)"
+                                                @onclick="OpenBaseDropdown">
+                                            @if (string.IsNullOrEmpty(_selectedBaseId))
+                                            {
+                                                <span class="craft-base-placeholder">-- Select --</span>
+                                            }
+                                            else if (GetSelectedBaseDisplay() is { } sel)
+                                            {
+                                                @if (sel.Rank > 0)
+                                                {
+                                                    <span class="craft-base-tier craft-base-tier-@(Math.Min(sel.Rank, 4))">T@(sel.Rank)</span>
+                                                }
+                                                <span class="craft-base-name">@sel.Base.Name</span>
+                                                @if (!string.IsNullOrEmpty(sel.StatDisplay))
+                                                {
+                                                    <span class="craft-base-stats">@sel.StatDisplay</span>
+                                                }
+                                            }
+                                            <span class="craft-base-caret">&#9662;</span>
+                                        </button>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                        <div class="craft-base-picker-row">
+                            <div class="craft-base-picker-field">
+                                <label>Item Level</label>
+                                <input type="number" class="craft-select" @bind="_theoryCraftIlvl" min="1" max="100" style="width:5rem" />
+                            </div>
+                            @RenderBaseMarketProfileFields()
+                            <div class="craft-base-picker-field" style="align-self:flex-end">
+                                <button class="stash-btn stash-btn-primary" @onclick="CreateFromBase"
+                                        disabled="@string.IsNullOrEmpty(_selectedBaseId)">Start Theory-Crafting</button>
+                            </div>
+                        </div>
+                        @if (_parseError is not null)
+                        {
+                            <span class="text-sm text-red-400" style="margin-top:0.25rem">@_parseError</span>
+                        }
+                    </div>
+                }
+            }
+            else
+            {
+                <div class="craft-item-header">
+                    <div>
+                        <span class="craft-item-name">@_craftableItem.BaseName</span>
+                        <span class="craft-item-meta" style="margin-left:0.5rem">
+                            @_craftableItem.ItemClass &middot; ilvl @_craftableItem.ItemLevel &middot;
+                            @_craftableItem.Rarity
+                        </span>
+                    </div>
+                    @if (_goal.DesiredMods.Count > 0 || _goal.OptionalPool.Count > 0)
+                    {
+                        <button class="craft-save-btn" @onclick="ShowSavePresetPrompt">Save</button>
+                    }
+                    <button class="craft-clear-btn" @onclick="ClearItem">Clear</button>
+                </div>
+
+                @if (_showSavePrompt)
+                {
+                    <div class="craft-save-prompt">
+                        <input type="text" class="craft-save-input" @bind="_presetName" placeholder="Preset name..."
+                               @onkeydown="SavePresetKeyDown" />
+                        <button class="stash-btn stash-btn-primary" @onclick="SavePresetAsync"
+                                disabled="@string.IsNullOrWhiteSpace(_presetName)">Save</button>
+                        <button class="craft-clear-btn" @onclick="() => _showSavePrompt = false">Cancel</button>
+                    </div>
+                }
+
+                <div class="craft-slots">
+                    <div>
+                        <div class="craft-slot-header">
+                            <span>Prefixes</span>
+                            <span>@_craftableItem.Prefixes.Count / @_craftableItem.MaxPrefixes</span>
+                        </div>
+                        @foreach (var mod in _craftableItem.Prefixes)
+                        {
+                            var prefixMod = mod;
+                            <div class="craft-mod-row">
+                                <span class="craft-mod-tier">T@(mod.Definition.Tier)</span>
+                                <span class="craft-mod-prefix">@(mod.Definition.Text ?? mod.Definition.Name)</span>
+                                <button class="craft-mod-remove" title="Remove mod (plan without it)" @onclick="() => RemoveDetectedMod(prefixMod, ModSlotType.Prefix)">&times;</button>
+                            </div>
+                        }
+                        @for (int i = 0; i < _craftableItem.OpenPrefixes; i++)
+                        {
+                            <div class="craft-open-slot">Empty</div>
+                        }
+                    </div>
+                    <div>
+                        <div class="craft-slot-header">
+                            <span>Suffixes</span>
+                            <span>@_craftableItem.Suffixes.Count / @_craftableItem.MaxSuffixes</span>
+                        </div>
+                        @foreach (var mod in _craftableItem.Suffixes)
+                        {
+                            var suffixMod = mod;
+                            <div class="craft-mod-row">
+                                <span class="craft-mod-tier">T@(mod.Definition.Tier)</span>
+                                <span class="craft-mod-suffix">@(mod.Definition.Text ?? mod.Definition.Name)</span>
+                                <button class="craft-mod-remove" title="Remove mod (plan without it)" @onclick="() => RemoveDetectedMod(suffixMod, ModSlotType.Suffix)">&times;</button>
+                            </div>
+                        }
+                        @for (int i = 0; i < _craftableItem.OpenSuffixes; i++)
+                        {
+                            <div class="craft-open-slot">Empty</div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+
+        @if (_craftableItem is not null)
+        {
+            <div class="craft-section">
+                <div class="craft-desired-sticky">
+                <div class="craft-section-header">
+                    Desired Mods
+                    @if (_goal.DesiredMods.Count > 0 || _goal.OptionalPool.Count > 0)
+                    {
+                        <button class="craft-clear-btn" style="margin-left:auto" @onclick="ClearAllGoals">Clear All</button>
+                    }
+                </div>
+
+                @if (_goal.DesiredMods.Count > 0)
+                {
+                    @if (_goal.OptionalPool.Count > 0)
+                    {
+                        <div class="craft-goals-label">Must Have</div>
+                    }
+                    <div class="craft-goals">
+                        @foreach (var g in _goal.DesiredMods)
+                        {
+                            var isLichGoal = IsLichGoal(g);
+                            <span class="craft-goal-tag @(g.SlotType == ModSlotType.Prefix ? "prefix" : "suffix")">
+                                <span class="craft-goal-slot">@(g.SlotType == ModSlotType.Prefix ? "P" : "S")</span>
+                                @if (isLichGoal)
+                                {
+                                    <span class="craft-badge craft-badge-lich">Lich</span>
+                                }
+                                @if (g.MinTier.HasValue && !isLichGoal)
+                                {
+                                    <span class="craft-goal-tier">T@(GetDisplayTier(g))</span>
+                                }
+                                @CleanModText(g.DisplayText ?? g.ModGroup)
+                                <button class="craft-goal-remove" @onclick="() => RemoveGoal(g)">&times;</button>
+                            </span>
+                        }
+                    </div>
+                }
+
+                @if (_goal.OptionalPool.Count > 0)
+                {
+                    <div class="craft-goals-label craft-goals-label-pool">Optional Pool <span class="craft-pool-hint">(Shift+click to add)</span></div>
+                    var prefixPool = _goal.OptionalPool.Where(g => g.SlotType == ModSlotType.Prefix).ToList();
+                    var suffixPool = _goal.OptionalPool.Where(g => g.SlotType == ModSlotType.Suffix).ToList();
+                    var openPrefixes = 3 - _goal.DesiredMods.Count(g => g.SlotType == ModSlotType.Prefix);
+                    var openSuffixes = 3 - _goal.DesiredMods.Count(g => g.SlotType == ModSlotType.Suffix);
+                    <div class="craft-goals craft-goals-pool">
+                        @if (prefixPool.Count > 0)
+                        {
+                            <span class="craft-pool-side-label">P (@openPrefixes open):</span>
+                            @foreach (var g in prefixPool)
+                            {
+                                <span class="craft-goal-tag pool prefix">
+                                    <span class="craft-goal-slot">~P</span>
+                                    @if (g.MinTier.HasValue)
+                                    {
+                                        <span class="craft-goal-tier">T@(GetDisplayTier(g))+</span>
+                                    }
+                                    @CleanModText(g.DisplayText ?? g.ModGroup)
+                                    <button class="craft-goal-remove" @onclick="() => RemovePoolMod(g)">&times;</button>
+                                </span>
+                            }
+                        }
+                        @if (suffixPool.Count > 0)
+                        {
+                            <span class="craft-pool-side-label">S (@openSuffixes open):</span>
+                            @foreach (var g in suffixPool)
+                            {
+                                <span class="craft-goal-tag pool suffix">
+                                    <span class="craft-goal-slot">~S</span>
+                                    @if (g.MinTier.HasValue)
+                                    {
+                                        <span class="craft-goal-tier">T@(GetDisplayTier(g))+</span>
+                                    }
+                                    @CleanModText(g.DisplayText ?? g.ModGroup)
+                                    <button class="craft-goal-remove" @onclick="() => RemovePoolMod(g)">&times;</button>
+                                </span>
+                            }
+                        }
+                    </div>
+                }
+
+                @if (_goal.DesiredMods.Count > 0 || _goal.OptionalPool.Count > 0)
+                {
+                    <div class="craft-plan-bar">
+                        <button class="stash-btn stash-btn-primary" @onclick="PlanRecipeAsync"
+                                disabled="@_planning">
+                            @if (_planning)
+                            {
+                                <div class="loading-spinner loading-spinner-sm" style="display:inline-block;vertical-align:middle;margin-right:0.375rem"></div>
+                                <span>Planning...</span>
+                            }
+                            else
+                            {
+                                <span>Plan Crafting Recipe</span>
+                            }
+                        </button>
+                        <div class="craft-optimize-toggle">
+                            <span class="craft-optimize-label">Optimize:</span>
+                            <button class="craft-optimize-btn @(_goal.Optimization == CraftingOptimization.Cost ? "active" : "")"
+                                    @onclick="() => SetOptimization(CraftingOptimization.Cost)"
+                                    title="Pick cheapest currency tier per attempt">
+                                Cost
+                            </button>
+                            <button class="craft-optimize-btn @(_goal.Optimization == CraftingOptimization.Probability ? "active" : "")"
+                                    @onclick="() => SetOptimization(CraftingOptimization.Probability)"
+                                    title="Always use Perfect currencies for highest hit chance per attempt">
+                                Success Rate
+                            </button>
+                        </div>
+                    </div>
+                }
+                </div>
+
+                <div class="craft-mod-browser-header" @onclick="() => _modBrowserCollapsed = !_modBrowserCollapsed">
+                    <span class="craft-mod-browser-arrow">@(_modBrowserCollapsed ? "\u25b6" : "\u25bc")</span>
+                    <span>Mod Browser</span>
+                    <span class="craft-mod-browser-hint">@(_modBrowserCollapsed ? "Click to browse mods" : "")</span>
+                </div>
+
+                @if (!_modBrowserCollapsed)
+                {
+                    <div class="craft-filters">
+                        <div class="craft-slot-filters">
+                            <button class="craft-slot-filter @(string.IsNullOrEmpty(_selectedSlotFilter) ? "active" : "")"
+                                    @onclick='() => _selectedSlotFilter = ""' @onclick:stopPropagation="true">All</button>
+                            <button class="craft-slot-filter prefix @(_selectedSlotFilter == "Prefix" ? "active" : "")"
+                                    @onclick='() => _selectedSlotFilter = (_selectedSlotFilter == "Prefix" ? "" : "Prefix")' @onclick:stopPropagation="true">Prefixes</button>
+                            <button class="craft-slot-filter suffix @(_selectedSlotFilter == "Suffix" ? "active" : "")"
+                                    @onclick='() => _selectedSlotFilter = (_selectedSlotFilter == "Suffix" ? "" : "Suffix")' @onclick:stopPropagation="true">Suffixes</button>
+                        </div>
+                        <input @bind="_modSearch" @bind:event="oninput" placeholder="Search mods..."
+                               class="craft-search-input" />
+                        <button class="craft-expand-toggle" @onclick="ToggleExpandAll">
+                            @(_allExpanded ? "Collapse All" : "Expand All")
+                        </button>
+                    </div>
+
+                    <div class="craft-treeview-columns @(string.IsNullOrEmpty(_selectedSlotFilter) ? "" : "single-column")">
+                        @if (_selectedSlotFilter != "Suffix")
+                        {
+                            @RenderModColumn(ModSlotType.Prefix)
+                        }
+                        @if (_selectedSlotFilter != "Prefix")
+                        {
+                            @RenderModColumn(ModSlotType.Suffix)
+                        }
+                    </div>
+                }
+
+            </div>
+        }
+        }
+
+        @if (_sideAnalysis is not null && _startingEval is not null)
+        {
+            <div class="craft-section" style="margin-top:0.75rem">
+                <div class="craft-section-header">Strategy</div>
+
+                <div class="craft-analysis-side">
+                    <span class="craft-analysis-label">Lock</span>
+                    <span class="craft-analysis-value @(_sideAnalysis.RecommendedFirstSide == ModSlotType.Prefix ? "prefix" : "suffix")">
+                        @(_sideAnalysis.RecommendedFirstSide.ToString().ToLower())es first
+                    </span>
+                    <span class="craft-analysis-reason">
+                        — more expensive side
+                        (@FormatCost(_sideAnalysis.PrefixTotalCost)c prefix,
+                        @FormatCost(_sideAnalysis.SuffixTotalCost)c suffix)
+                    </span>
+                </div>
+
+                <div class="craft-mod-costs">
+                    @foreach (var mc in _sideAnalysis.ModCosts)
+                    {
+                        var modDef = _allModsForBase.FirstOrDefault(m => m.Group == mc.Mod.ModGroup && m.SlotType == mc.Side && (mc.Mod.MinTier is null || m.Tier == mc.Mod.MinTier));
+                        var modIlvl = modDef?.RequiredLevel;
+                        <div class="craft-mod-cost-row">
+                            <span class="craft-mod-slot-indicator @(mc.Side == ModSlotType.Prefix ? "prefix" : "suffix")">
+                                @(mc.Side == ModSlotType.Prefix ? "P" : "S")
+                            </span>
+                            @if (IsLichGoal(mc.Mod))
+                            {
+                                <span class="craft-mod-cost-tier craft-goal-tier-lich">Li</span>
+                            }
+                            else if (mc.Mod.MinTier.HasValue)
+                            {
+                                <span class="craft-mod-cost-tier">T@(GetDisplayTier(mc.Mod))</span>
+                            }
+                            @if (modIlvl is not null)
+                            {
+                                <span class="craft-mod-cost-ilvl">iLvl @modIlvl</span>
+                            }
+                            <span class="craft-mod-cost-name">@(mc.Mod.DisplayText ?? mc.Mod.ModGroup)</span>
+                            <span class="craft-mod-cost-value">~@FormatCost(mc.CheapestCost)c</span>
+                            <span class="craft-mod-cost-method">
+                                via @mc.AcquisitionMethod
+                                @if (mc.IsEssenceShortcut)
+                                {
+                                    <span class="craft-badge craft-badge-essence">Essence</span>
+                                }
+                            </span>
+                        </div>
+                    }
+                </div>
+
+                <div class="craft-starting-header">Starting Point</div>
+                <div class="craft-starting-scenarios">
+                    @foreach (var scenario in _startingEval.AllScenarios)
+                    {
+                        var hasTrade = _scenarioTradePrices.TryGetValue(scenario.Type, out var trade);
+                        <div class="craft-scenario @(scenario.IsRecommended ? "recommended" : "")">
+                            <div class="craft-scenario-top">
+                                @if (scenario.IsRecommended)
+                                {
+                                    <span class="craft-badge craft-badge-recommended">Best</span>
+                                }
+                                <span class="craft-scenario-method">@(scenario.MethodLabel ?? scenario.Description)</span>
+                                <span class="craft-scenario-cost">~@FormatCost(scenario.EstimatedCost)c</span>
+                            </div>
+                            @if (scenario.TargetModName is not null)
+                            {
+                                <div class="craft-scenario-mod">@scenario.TargetModName</div>
+                            }
+                            @if (scenario.DetailText is not null)
+                            {
+                                <div class="craft-scenario-detail">@scenario.DetailText</div>
+                            }
+                            @if (scenario.TradeQuery is not null)
+                            {
+                                <div class="craft-scenario-trade">
+                                    @if (_tradeLoading && !hasTrade)
+                                    {
+                                        <div class="loading-spinner loading-spinner-sm"></div>
+                                        <span class="craft-scenario-trade-count">Checking trade...</span>
+                                    }
+                                    else if (hasTrade && trade!.MinPrice is not null)
+                                    {
+                                        <span class="craft-scenario-trade-range">
+                                            @FormatCost(trade.MinPrice.Value)–@FormatCost(trade.MaxPrice!.Value) @trade.Currency
+                                        </span>
+                                        <span class="craft-scenario-trade-count">(@trade.ListingCount listed)</span>
+                                    }
+                                    else if (_tradeErrors.Contains(scenario.Type))
+                                    {
+                                        <span class="craft-scenario-trade-error">Trade lookup failed</span>
+                                    }
+                                    else if (hasTrade)
+                                    {
+                                        <span class="craft-scenario-trade-count">No listings found</span>
+                                    }
+                                    <a href="@(hasTrade ? trade!.TradeUrl : FallbackTradeUrl(scenario.TradeQuery))"
+                                       target="_blank" class="craft-scenario-trade-link">Search on Trade</a>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (_plan is { Recipes.Count: > 1 })
+        {
+            <div class="craft-section" style="margin-top:0.75rem">
+                <div class="craft-section-header">Alternative Strategies</div>
+                <div class="craft-tab-bar">
+                    @for (int i = 0; i < _plan.Recipes.Count; i++)
+                    {
+                        var idx = i;
+                        var r = _plan.Recipes[i];
+                        <button class="craft-tab @(idx == _selectedRecipeIndex ? "active" : "")"
+                                @onclick="() => SelectRecipe(idx)">
+                            <span class="craft-tab-label">@r.StrategyLabel</span>
+                            <span class="craft-tab-cost">~@DisplayCost(r.RiskAdjustedTotalCostChaos)@PrimaryAlt</span>
+                            @if (r.IsRecommended)
+                            {
+                                <span class="craft-badge craft-badge-recommended">Best</span>
+                            }
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+
+        @if (_recipe is { Steps.Count: > 0 })
+        {
+            <div class="craft-section" style="margin-top:0.75rem">
+                <div class="craft-section-header" style="display:flex;align-items:center;justify-content:space-between">
+                    <span>Crafting Recipe</span>
+                    <Sift.UI.Components.CurrencyToggle />
+                </div>
+
+                @if (_recipe.Steps.Count > 1)
+                {
+                    <div class="craft-cost-overview">
+                        <div class="craft-cost-row">
+                            <span class="craft-cost-label">Materials (best case)</span>
+                            <span class="craft-cost-value">
+                                ~@DisplayCost(_recipe.EstimatedTotalCostChaos)<img src="@CurrencyIcon(PrimaryCurrency)" class="craft-currency-icon" alt="@PrimaryAlt" />
+                            </span>
+                        </div>
+                        @if (_recipe.RiskAdjustedTotalCostChaos > _recipe.EstimatedTotalCostChaos * 1.05m)
+                        {
+                            <div class="craft-cost-row craft-cost-risk">
+                                <span class="craft-cost-label">Expected (with restarts)</span>
+                                <span class="craft-cost-value">
+                                    ~@DisplayCost(_recipe.RiskAdjustedTotalCostChaos)<img src="@CurrencyIcon(PrimaryCurrency)" class="craft-currency-icon" alt="@PrimaryAlt" />
+                                </span>
+                            </div>
+                        }
+                        <div class="craft-step-dist">
+                            <span class="craft-dist-badge craft-budget-lucky">Lucky ~@DisplayCost(_recipe.P25TotalCostChaos)@PrimaryAlt</span>
+                            <span class="craft-dist-badge craft-budget-median">Median ~@DisplayCost(_recipe.MedianTotalCostChaos)@PrimaryAlt</span>
+                            <span class="craft-dist-badge craft-budget-likely">Likely ~@DisplayCost(_recipe.P75TotalCostChaos)@PrimaryAlt</span>
+                            <span class="craft-dist-badge craft-budget-unlucky">Unlucky ~@DisplayCost(_recipe.P90TotalCostChaos)@PrimaryAlt</span>
+                        </div>
+                    </div>
+                }
+
+                @if (_recipe.MissingPrices.Count > 0)
+                {
+                    <div class="craft-warning-banner" style="margin-bottom:0.5rem">
+                        Missing market prices for: @string.Join(", ", _recipe.MissingPrices).
+                        Costs shown use 1c fallback — actual costs may differ significantly.
+                    </div>
+                }
+
+                <div class="craft-recipe-timeline">
+                    @{
+                        int currentPhase = 0;
+                        int phaseDisplayNum = 0;
+                        int displayNum = 0;
+                        decimal cumulativeCost = 0;
+                        var totalRiskCost = _recipe.RiskAdjustedTotalCostChaos;
+                        var stepGroups = GroupSteps(_recipe.Steps);
+                    }
+
+                    @foreach (var group in stepGroups)
+                    {
+                        var step = group.Primary;
+                        displayNum++;
+                        var phase = GetStepPhase(step);
+                        if (phase != currentPhase)
+                        {
+                            currentPhase = phase;
+                            phaseDisplayNum++;
+                            <div class="craft-phase-marker @PhaseClass(phase)">
+                                <span class="craft-phase-label">Phase @phaseDisplayNum</span>
+                                <span class="craft-phase-name">@PhaseName(phase)</span>
+                            </div>
+                        }
+                        cumulativeCost += step.RiskAdjustedCostChaos;
+                        var costShare = totalRiskCost > 0 ? (double)(step.RiskAdjustedCostChaos / totalRiskCost) * 100 : 0;
+                        var cheap = IsCheapStep(step);
+                        var num = displayNum;
+                        var expanded = _expandedStep == num;
+
+                        <div class="craft-step @StepTypeClass(step.Type) @(expanded ? "craft-step-expanded" : "") @(cheap ? "craft-step-cheap" : "")"
+                             @onclick="() => ToggleStepExpand(num)">
+                            <div class="craft-step-marker">
+                                <span class="craft-step-number">@displayNum</span>
+                                <div class="craft-step-line"></div>
+                            </div>
+                            @if (!expanded)
+                            {
+                                <div class="craft-step-content craft-step-compact">
+                                    @if (step.TargetSlotType.HasValue)
+                                    {
+                                        <span class="craft-badge @(step.TargetSlotType == ModSlotType.Prefix ? "craft-badge-prefix" : "craft-badge-suffix")">
+                                            @(step.TargetSlotType == ModSlotType.Prefix ? "P" : "S")
+                                        </span>
+                                    }
+                                    <span class="craft-step-action">
+                                        @{ var cIcon = CurrencyIcon(step.Action); }
+                                        @if (cIcon is not null) { <img src="@cIcon" class="craft-currency-icon" alt="" /> }
+                                        @step.Action
+                                    </span>
+                                    @if (step.OmenName is not null)
+                                    {
+                                        var cOmenIcon = CurrencyIcon(step.OmenName);
+                                        <span class="craft-step-omen">
+                                            @if (cOmenIcon is not null) { <img src="@cOmenIcon" class="craft-currency-icon" alt="" /> }
+                                            + @step.OmenName
+                                        </span>
+                                    }
+                                    @if (step.Type == RecipeStepType.Essence || (step.Type == RecipeStepType.Regal && step.Action.Contains("Essence"))) { <span class="craft-badge craft-badge-essence">Guaranteed</span> }
+                                    @if (step.Type == RecipeStepType.ErasureSpam) { <span class="craft-badge craft-badge-erasure">Erasure</span> }
+                                    @if (step.Mechanic.Contains("Lich-exclusive")) { <span class="craft-badge craft-badge-lich">Lich</span> }
+                                    <span class="craft-step-goal-inline">@step.Goal</span>
+                                    @if (step.ExpectedAttempts > 1)
+                                    {
+                                        <span class="craft-step-stats-inline">~@step.ExpectedAttempts tries</span>
+                                    }
+                                    @if (step.SuccessProbability is > 0 and < 1 && !cheap)
+                                    {
+                                        <span class="craft-step-stats-inline">@FormatProbability(step.SuccessProbability)</span>
+                                    }
+                                    <span class="craft-step-cost">
+                                        ~@DisplayCost(step.RiskAdjustedCostChaos)<img src="@CurrencyIcon(PrimaryCurrency)" class="craft-currency-icon" alt="@PrimaryAlt" />
+                                    </span>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="craft-step-content">
+                                    <div class="craft-step-header">
+                                        <span class="craft-step-action">
+                                            @{ var stepIcon = CurrencyIcon(step.Action); }
+                                            @if (stepIcon is not null)
+                                            {
+                                                <img src="@stepIcon" class="craft-currency-icon" alt="" />
+                                            }
+                                            @step.Action
+                                        </span>
+                                        @if (step.OmenName is not null)
+                                        {
+                                            var omenIcon = CurrencyIcon(step.OmenName);
+                                            <span class="craft-step-omen">
+                                                @if (omenIcon is not null) { <img src="@omenIcon" class="craft-currency-icon" alt="" /> }
+                                                + @step.OmenName
+                                            </span>
+                                        }
+                                        @if (step.Type == RecipeStepType.Essence || (step.Type == RecipeStepType.Regal && step.Action.Contains("Essence"))) { <span class="craft-badge craft-badge-essence">Guaranteed</span> }
+                                        @if (step.Type == RecipeStepType.ErasureSpam) { <span class="craft-badge craft-badge-erasure">Erasure</span> }
+                                        @if (step.Mechanic.Contains("Lich-exclusive")) { <span class="craft-badge craft-badge-lich">Lich</span> }
+                                        <span class="craft-step-cost">
+                                            ~@DisplayCost(step.RiskAdjustedCostChaos)<img src="@CurrencyIcon(PrimaryCurrency)" class="craft-currency-icon" alt="@PrimaryAlt" />
+                                        </span>
+                                    </div>
+
+                                    <div class="craft-step-goal">
+                                        @if (step.TargetSlotType.HasValue)
+                                        {
+                                            <span class="craft-badge @(step.TargetSlotType == ModSlotType.Prefix ? "craft-badge-prefix" : "craft-badge-suffix")">
+                                                @(step.TargetSlotType == ModSlotType.Prefix ? "Prefix" : "Suffix")
+                                            </span>
+                                        }
+                                        @step.Goal
+                                    </div>
+
+                                    <div class="craft-step-stats">
+                                        @if (step.SuccessProbability is > 0 and < 1)
+                                        {
+                                            <span>Hit: @FormatProbability(step.SuccessProbability)</span>
+                                        }
+                                        @if (step.ExpectedAttempts > 1)
+                                        {
+                                            <span>~@step.ExpectedAttempts attempts</span>
+                                        }
+                                        @if (step.RiskType != StepRiskType.Soft && step.RiskAdjustedCostChaos > step.EstimatedCostChaos * 1.05m)
+                                        {
+                                            var multiplier = step.EstimatedCostChaos > 0
+                                                ? step.RiskAdjustedCostChaos / step.EstimatedCostChaos
+                                                : 1m;
+                                            <span class="craft-step-risk-tag">@($"\u00d7{multiplier:F1}") risk</span>
+                                        }
+                                        <span class="craft-step-invested">Invested: ~@DisplayCost(cumulativeCost)<img src="@CurrencyIcon(PrimaryCurrency)" class="craft-currency-icon" alt="@PrimaryAlt" /></span>
+                                    </div>
+
+                                    @if (costShare >= 1)
+                                    {
+                                        <div class="craft-costshare">
+                                            <div class="craft-costshare-bar">
+                                                <div class="craft-costshare-fill" style="width:@($"{Math.Min(costShare, 100):F0}%")"></div>
+                                            </div>
+                                            <span class="craft-costshare-pct">@($"{costShare:F0}")% of total</span>
+                                        </div>
+                                    }
+                                    @if (step.CurrencyPricePerUse > 0 && (step.CurrencyPricePerUse + step.OmenPricePerUse) >= 1m)
+                                    {
+                                        var perUse = step.CurrencyPricePerUse + step.OmenPricePerUse;
+                                        <div class="craft-cost-breakdown">
+                                            <span class="craft-breakdown-item">
+                                                @{ var cbIcon = CurrencyIcon(step.Action); }
+                                                @if (cbIcon is not null) { <img src="@cbIcon" class="craft-currency-icon" alt="" /> }
+                                                @step.Action: @FormatCost(step.CurrencyPricePerUse)<img src="@CurrencyIcon("Chaos Orb")" class="craft-currency-icon" alt="c" />
+                                            </span>
+                                            @if (step.OmenPricePerUse > 0 && step.OmenName is not null)
+                                            {
+                                                <span class="craft-breakdown-item">
+                                                    + @step.OmenName: @FormatCost(step.OmenPricePerUse)<img src="@CurrencyIcon("Chaos Orb")" class="craft-currency-icon" alt="c" />
+                                                </span>
+                                            }
+                                            @if (step.ExpectedAttempts > 1)
+                                            {
+                                                <span class="craft-breakdown-total">
+                                                    = @DisplayCost(perUse)<img src="@CurrencyIcon(PrimaryCurrency)" class="craft-currency-icon" alt="@PrimaryAlt" />/attempt
+                                                    × ~@step.ExpectedAttempts
+                                                    = @DisplayCost(perUse * step.ExpectedAttempts)<img src="@CurrencyIcon(PrimaryCurrency)" class="craft-currency-icon" alt="@PrimaryAlt" /> materials
+                                                </span>
+                                            }
+                                        </div>
+                                    }
+                                    @if (step.P25CostChaos != step.P90CostChaos && step.P90CostChaos > 0)
+                                    {
+                                        <div class="craft-step-dist">
+                                            <span class="craft-dist-badge craft-budget-lucky">Lucky @DisplayCost(step.P25CostChaos)@PrimaryAlt</span>
+                                            <span class="craft-dist-badge craft-budget-median">Median @DisplayCost(step.P50CostChaos)@PrimaryAlt</span>
+                                            <span class="craft-dist-badge craft-budget-likely">Likely @DisplayCost(step.P75CostChaos)@PrimaryAlt</span>
+                                            <span class="craft-dist-badge craft-budget-unlucky">Unlucky @DisplayCost(step.P90CostChaos)@PrimaryAlt</span>
+                                        </div>
+                                    }
+                                    @if (step.FailureAction is not null)
+                                    {
+                                        <div class="craft-step-failure @(step.IsBrick ? "brick" : "") @(!step.IsConditional ? "recovery-info" : "")">
+                                            @if (step.IsBrick) { <span class="craft-badge craft-badge-brick">BRICK RISK</span> }
+                                            @step.FailureAction
+                                        </div>
+                                    }
+                                    @if (step.RestartCostChaos.HasValue && step.RecoveryCostChaos.HasValue)
+                                    {
+                                        <div class="craft-step-recovery">
+                                            <span class="craft-recovery-label">Restart:</span>
+                                            <span class="craft-recovery-value">~@FormatCost(step.RestartCostChaos.Value)c</span>
+                                            <span class="craft-recovery-label">Recovery:</span>
+                                            <span class="craft-recovery-value">~@FormatCost(step.RecoveryCostChaos.Value)c</span>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        var subIdx = 0;
+                        foreach (var sub in group.Subs)
+                        {
+                            subIdx++;
+                            cumulativeCost += sub.RiskAdjustedCostChaos;
+                            var subIcon = CurrencyIcon(sub.Action);
+                            string? subOmenIcon = null;
+                            if (sub.OmenName is not null)
+                            {
+                                subOmenIcon = CurrencyIcon(sub.OmenName);
+                                if (subOmenIcon is null && sub.OmenName.Contains(" + "))
+                                {
+                                    foreach (var part in sub.OmenName.Split(" + "))
+                                    {
+                                        subOmenIcon = CurrencyIcon(part.Trim());
+                                        if (subOmenIcon is not null) break;
+                                    }
+                                }
+                            }
+                            var subTooltip = sub.Goal;
+                            if (sub.Mechanic is { Length: > 0 }) subTooltip += "\n" + sub.Mechanic;
+                            var isLastSub = subIdx == group.Subs.Count;
+                            <div class="craft-step craft-substep @(isLastSub ? "craft-substep-last" : "") @StepTypeClass(sub.Type)" title="@subTooltip">
+                                <div class="craft-step-marker craft-substep-marker">
+                                    <span class="craft-substep-branch"></span>
+                                    <span class="craft-step-number craft-substep-number">@displayNum.@subIdx</span>
+                                    <div class="craft-step-line"></div>
+                                </div>
+                                <div class="craft-step-content craft-step-compact">
+                                    <span class="craft-step-action">
+                                        @if (subOmenIcon is not null) { <img src="@subOmenIcon" class="craft-currency-icon" alt="" /> }
+                                        else if (subIcon is not null) { <img src="@subIcon" class="craft-currency-icon" alt="" /> }
+                                        @sub.Action
+                                    </span>
+                                    @if (sub.Type == RecipeStepType.WhittlingCleanup) { <span class="craft-badge craft-badge-brick">Whittling</span> }
+                                    @{
+                                        string? extraOmen = null;
+                                        if (sub.OmenName is not null)
+                                        {
+                                            var parts = sub.OmenName.Split(new[] { " + " }, StringSplitOptions.RemoveEmptyEntries);
+                                            var filtered = parts.Where(p =>
+                                            {
+                                                var keyword = p.Replace("Omen of ", "").Split(' ')[0];
+                                                return !sub.Action.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+                                            }).ToArray();
+                                            if (filtered.Length > 0)
+                                                extraOmen = string.Join(" + ", filtered);
+                                        }
+                                    }
+                                    @if (extraOmen is not null)
+                                    {
+                                        <span class="craft-step-omen">+ @extraOmen</span>
+                                    }
+                                    @if (sub.Type == RecipeStepType.DesecrateDismiss) { <span class="craft-badge craft-badge-desecrate">Dismiss</span> }
+                                    @if (sub.Type == RecipeStepType.FillRemaining) { <span class="craft-badge craft-badge-suffix">Fill</span> }
+                                    @if (sub.Type == RecipeStepType.WhittlingRecovery)
+                                    {
+                                        <span class="craft-step-stats-inline">@FormatProbability(sub.SuccessProbability) safe</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="craft-step-goal-inline">@sub.Goal</span>
+                                        @if (sub.SuccessProbability is > 0 and < 1)
+                                        {
+                                            <span class="craft-step-stats-inline">@FormatProbability(sub.SuccessProbability)</span>
+                                        }
+                                    }
+                                    <span class="craft-step-cost">
+                                        ~@DisplayCost(sub.RiskAdjustedCostChaos)<img src="@CurrencyIcon(PrimaryCurrency)" class="craft-currency-icon" alt="@PrimaryAlt" />
+                                    </span>
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        }
+        else if (_recipe is { Steps.Count: 0 })
+        {
+            <div class="craft-section" style="margin-top:0.75rem">
+                <div class="craft-recipe-summary">@_recipe.Summary</div>
+            </div>
+        }
+
+        <div class="craft-status">
+            <span>@(_craftingModCount) mods</span>
+            <span>@(_craftingBaseCount) bases</span>
+            @if (CraftingData.LastUpdated.HasValue)
+            {
+                <span>Synced @CraftingData.LastUpdated.Value.ToString("g")</span>
+            }
+            <button @onclick="RefreshData">Refresh</button>
+        </div>
+    }
+</div>
+
+@implements IDisposable
+
+@code {
+    private string _clipboardInput = "";
+    private string? _parseError;
+    private bool _loading;
+    private bool _disposed;
+    private bool _planning;
+    private CancellationTokenSource? _tradeCts;
+    private bool _useWhiteBase;
+    private string _inputMode = "paste";
+    private string _selectedItemClass = "";
+    private string _selectedBaseId = "";
+    private int _theoryCraftIlvl = 85;
+    private string _baseMarketProfile = "normal";
+    private int _exceptionalSockets = 2;
+    private int _exceptionalQuality = 23;
+
+    private List<string> _allItemClasses = [];
+    private List<CraftingBaseItem> _filteredBases = [];
+    private bool _baseDropdownOpen;
+    private string _baseSearch = "";
+    private ElementReference _baseSearchRef;
+    private List<DefenseChip> _defenseChips = [];
+    private CraftableItem? _craftableItem;
+    private CraftingGoal _goal = new();
+    private CraftingPlan? _plan;
+    private CraftingRecipe? _recipe;
+    private string _selectedSlotFilter = "";
+    private string _modSearch = "";
+    private List<ModDefinition> _fullModPool = [];
+    private List<ModDefinition> _allModsForBase = [];
+    private HashSet<string> _expandedGroups = new();
+    private int? _expandedStep;
+    private bool _allExpanded;
+    private int _craftingModCount;
+    private int _craftingBaseCount;
+    private int _selectedRecipeIndex;
+    private bool _plannerCompact;
+    private bool _modBrowserCollapsed;
+    private SideAnalysis? _sideAnalysis;
+    private StartingPointEvaluation? _startingEval;
+    private Dictionary<StartingScenarioType, TradePriceResult> _scenarioTradePrices = new();
+    private HashSet<StartingScenarioType> _tradeErrors = new();
+    private bool _tradeLoading;
+    private string? _lastSelectedGroup;
+    private Dictionary<string, List<EssenceDefinition>> _essenceGuaranteeMap = new();
+    private Dictionary<string, HashSet<int>> _essenceGuaranteedTierNums = new();
+
+    private string _league = "";
+
+    private List<CraftingPreset> _presets = [];
+    private bool _showSavePrompt;
+    private string _presetName = "";
+
+    private RenderFragment RenderBaseMarketProfileFields() => __builder =>
+    {
+        <div class="craft-base-picker-field">
+            <label>Base Price</label>
+            <select class="craft-select" @bind="_baseMarketProfile">
+                <option value="normal">Normal</option>
+                <option value="exceptional-sockets">Exceptional sockets</option>
+                <option value="exceptional-quality">Exceptional quality</option>
+            </select>
+        </div>
+        @if (_baseMarketProfile == "exceptional-sockets")
+        {
+            <div class="craft-base-picker-field">
+                <label>Sockets</label>
+                <select class="craft-select" @bind="_exceptionalSockets">
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                </select>
+            </div>
+        }
+        else if (_baseMarketProfile == "exceptional-quality")
+        {
+            <div class="craft-base-picker-field">
+                <label>Min Quality</label>
+                <input type="number" class="craft-select" @bind="_exceptionalQuality" min="23" max="30" style="width:5rem" />
+            </div>
+        }
+    };
+
+    private RenderFragment RenderModColumn(ModSlotType side) => __builder =>
+    {
+        var groups = GetTreeGroups(side);
+        var totalWeight = GetTotalWeight(side);
+        var sideLabel = side == ModSlotType.Prefix ? "PREFIXES" : "SUFFIXES";
+        var sideClass = side == ModSlotType.Prefix ? "prefix" : "suffix";
+
+        <div class="craft-tree-column">
+            <div class="craft-tree-header @sideClass">
+                <span class="craft-tree-title">@sideLabel</span>
+                <span class="craft-tree-totals">
+                    <span class="craft-tree-total-weight">@totalWeight.ToString("N0")</span>
+                    <span class="craft-tree-total-label">total weight</span>
+                </span>
+            </div>
+
+            <div class="craft-tree-table">
+                <div class="craft-tree-table-header">
+                    <span class="craft-tree-col-check"></span>
+                    <span class="craft-tree-col-expand"></span>
+                    <span class="craft-tree-col-name" title="Modifier name and effect">Mod</span>
+                    <span class="craft-tree-col-tier" title="Tier within mod group (T1 = best)">Tier</span>
+                    <span class="craft-tree-col-weight" title="Spawn weight — higher = more likely to roll">Weight</span>
+                    <span class="craft-tree-col-ilvl" title="Required item level to roll this mod">iLvl</span>
+                    <span class="craft-tree-col-pct" title="Probability weight as % of total pool">%</span>
+                </div>
+
+                <div class="craft-tree-table-body">
+                @{ bool lichSeparatorShown = false; bool essenceSeparatorShown = false; bool essenceMirrorSeparatorShown = false; }
+                @foreach (var group in groups)
+                {
+                    if (group.Tiers[0].IsLichExclusive && !lichSeparatorShown)
+                    {
+                        lichSeparatorShown = true;
+                        <div class="craft-tree-lich-separator">
+                            <span>Desecrate Exclusive</span>
+                        </div>
+                    }
+                    if (group.Tiers[0].IsEssenceOnly && !essenceSeparatorShown)
+                    {
+                        essenceSeparatorShown = true;
+                        <div class="craft-tree-lich-separator craft-tree-essence-separator">
+                            <span>Essence Exclusive</span>
+                        </div>
+                    }
+                    if (group.IsEssenceMirror && !essenceMirrorSeparatorShown)
+                    {
+                        essenceMirrorSeparatorShown = true;
+                        <div class="craft-tree-lich-separator craft-tree-essence-separator">
+                            <span>Essence Guaranteed</span>
+                        </div>
+                    }
+                    var isExpanded = _expandedGroups.Contains(group.GroupKey);
+                    var selectedGoal = _goal.DesiredMods.FirstOrDefault(g => g.ModGroup == group.GroupName);
+                    var isSelected = selectedGoal is not null;
+                    var poolGoal = _goal.OptionalPool.FirstOrDefault(g => g.ModGroup == group.GroupName);
+                    var isPoolSelected = poolGoal is not null;
+                    var isAnySelected = isSelected || isPoolSelected;
+                    var groupFamily = group.Tiers[0].Family;
+                    var isOnItem = _craftableItem!.OccupiedGroups.Contains(groupFamily);
+                    var isLich = group.Tiers[0].IsLichExclusive;
+                    var isEssence = group.Tiers[0].IsEssenceOnly;
+                    var isEssenceMirror = group.IsEssenceMirror;
+                    var mirrorBlocked = isEssenceMirror && isSelected && !group.Tiers.Any(t => t.Tier == selectedGoal!.MinTier);
+                    if (mirrorBlocked) isSelected = false;
+                    var familyBlocked = !isAnySelected && _goal.DesiredMods.Concat(_goal.OptionalPool).Any(g => g.Family == groupFamily && g.ModGroup != group.GroupName);
+                    var lichBlocked = isLich && !isAnySelected && IsLichBlockedByOppositeSide(side);
+                    var slotCapped = IsSlotCapped(side);
+                    var isCapped = !isAnySelected && (slotCapped || lichBlocked || familyBlocked || mirrorBlocked);
+                    var bestTier = group.Tiers.Where(t => t.RequiredLevel <= _craftableItem!.ItemLevel).MinBy(t => t.Tier);
+                    var groupWeight = bestTier?.Weight ?? 0;
+                    var groupPct = totalWeight > 0 ? (double)groupWeight / totalWeight * 100 : 0;
+                    var groupKey = group.GroupKey;
+                    var isSingleTier = group.Tiers.Count == 1;
+                    var singleTierMod = isSingleTier ? bestTier ?? group.Tiers[0] : null;
+                    var singleTierDisabled = isSingleTier && (bestTier is null || (!isAnySelected && isCapped) || lichBlocked);
+                    var justSelected = _lastSelectedGroup == group.GroupName;
+
+                    <div class="craft-tree-group-row @(isSelected ? "selected" : "") @(isPoolSelected ? "pool-selected" : "") @(isOnItem ? "on-item" : "") @(isCapped ? "disabled" : "") @(familyBlocked ? "family-blocked" : "") @(bestTier is null ? "unavailable" : "") @(isLich ? "lich-exclusive" : "") @(isEssence || isEssenceMirror ? "essence-exclusive" : "") @(justSelected ? "select-flash" : "")"
+                         @onclick="(MouseEventArgs e) => { if (isSingleTier && singleTierMod is not null && !singleTierDisabled) SelectTier(singleTierMod, e); else if (!isSingleTier && e.ShiftKey && bestTier is not null) SelectTier(bestTier, e); else if (!isSingleTier) ToggleExpand(groupKey); }">
+                        <span class="craft-tree-col-check">
+                            <span class="craft-checkbox @(isSelected ? "checked" : "") @(isPoolSelected ? "pool-checked" : "") @(isCapped || isOnItem ? "disabled" : "")">@(isSelected ? "\u2713" : isPoolSelected ? "~" : "")</span>
+                        </span>
+                        <span class="craft-tree-col-expand">@(isSingleTier ? "" : (isExpanded ? "\u25bc" : "\u25b6"))</span>
+                        <span class="craft-tree-col-name craft-tree-group-name @sideClass">
+                            @if (isLich)
+                            {
+                                <span class="craft-badge craft-badge-desecrate">@group.Tiers[0].LichType</span>
+                            }
+                            @if (isEssence)
+                            {
+                                <span class="craft-badge craft-badge-essence">Essence</span>
+                            }
+                            @if (isEssenceMirror && _essenceGuaranteeMap.TryGetValue(group.GroupName, out var mirrorEssences))
+                            {
+                                foreach (var ess in mirrorEssences.DistinctBy(e => e.BaseName).Take(2))
+                                {
+                                    <span class="craft-badge craft-badge-essence" title="@($"Guaranteed by {ess.Name}")">@ess.BaseName</span>
+                                }
+                            }
+                            @if (!isLich && !isEssence && !isEssenceMirror && _essenceGuaranteeMap.ContainsKey(group.GroupName))
+                            {
+                                <span class="craft-essence-dot" title="Also available via essence">&#x25C6;</span>
+                            }
+                            @{ var groupModText = CleanModText(bestTier?.Text ?? group.Tiers[0].Text ?? group.Tiers[0].Name); }
+                            <span title="@groupModText">@groupModText</span>
+                        </span>
+                        <span class="craft-tree-col-tier">@(isLich || isEssence || isEssenceMirror ? "" : "T1")</span>
+                        @if (isLich || isEssence || isEssenceMirror)
+                        {
+                            <span class="craft-tree-col-weight"></span>
+                            <span class="craft-tree-col-ilvl"></span>
+                            <span class="craft-tree-col-pct"></span>
+                        }
+                        else
+                        {
+                            <span class="craft-tree-col-weight @(bestTier?.WeightIsEstimated == true ? "estimated" : "")">
+                                @(bestTier is not null ? groupWeight.ToString("N0") : "\u2014")
+                            </span>
+                            <span class="craft-tree-col-ilvl">@(bestTier?.RequiredLevel.ToString() ?? "\u2014")</span>
+                            <span class="craft-tree-col-pct" style="@WeightHeatStyle(groupPct)">@(bestTier is not null ? $"{groupPct:F1}" : "\u2014")</span>
+                        }
+                    </div>
+
+                    @if (isExpanded && !isSingleTier)
+                    {
+                        var displayTier = 0;
+                        @foreach (var tier in group.Tiers)
+                        {
+                            displayTier++;
+                            var tierAvailable = tier.RequiredLevel <= _craftableItem!.ItemLevel;
+                            var tierWeight = tier.Weight;
+                            var tierPct = totalWeight > 0 ? (double)tierWeight / totalWeight * 100 : 0;
+                            var tierSelected = selectedGoal?.MinTier == tier.Tier;
+                            var tierPoolSelected = poolGoal?.MinTier == tier.Tier;
+                            var tierDisabled = !tierAvailable || (!isAnySelected && isCapped) || lichBlocked || mirrorBlocked;
+                            var modDef = tier;
+                            var displayTierNum = displayTier;
+
+                            <div class="craft-tree-tier-row @(tierSelected ? "selected" : "") @(tierPoolSelected ? "pool-selected" : "") @(isOnItem ? "on-item" : "") @(!tierAvailable ? "unavailable" : "") @(tierDisabled && tierAvailable ? "disabled" : "") @(isLich ? "lich-exclusive" : "") @(isEssenceMirror ? "essence-exclusive" : "")"
+                                 @onclick="(MouseEventArgs e) => SelectTier(modDef, e)" @onclick:stopPropagation="true">
+                                <span class="craft-tree-col-check">
+                                    <span class="craft-checkbox @(tierSelected ? "checked" : "") @(tierPoolSelected ? "pool-checked" : "") @(tierDisabled ? "disabled" : "")">@(tierSelected ? "\u2713" : tierPoolSelected ? "~" : "")</span>
+                                </span>
+                                <span class="craft-tree-col-expand"></span>
+                                <span class="craft-tree-col-name craft-tree-tier-name @sideClass">
+                                    @if (isEssenceMirror || (!isLich && !isEssence && _essenceGuaranteedTierNums.TryGetValue(group.GroupName, out var essTierNums) && essTierNums.Contains(tier.Tier)))
+                                    {
+                                        <span class="craft-essence-dot" title="Guaranteed by essence">&#x25C6;</span>
+                                    }
+                                    @{ var tierModText = CleanModText(tier.Text ?? tier.Name); }
+                                    <span title="@tierModText">@tierModText</span>
+                                </span>
+                                <span class="craft-tree-col-tier">T@(displayTierNum)</span>
+                                <span class="craft-tree-col-weight @(tier.WeightIsEstimated ? "estimated" : "")">
+                                    @(tierAvailable ? tierWeight.ToString("N0") : "\u2014")
+                                </span>
+                                <span class="craft-tree-col-ilvl @(!tierAvailable ? "above-ilvl" : "")">@tier.RequiredLevel</span>
+                                <span class="craft-tree-col-pct" style="@WeightHeatStyle(tierPct)">@(tierAvailable ? $"{tierPct:F1}" : "\u2014")</span>
+                            </div>
+                        }
+                    }
+                }
+                </div>
+            </div>
+        </div>
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var setting = await DbContext.Settings.FirstOrDefaultAsync(s => s.Key == "SelectedLeague");
+        if (setting is not null)
+            _league = setting.Value;
+
+        var optSetting = await DbContext.Settings.FirstOrDefaultAsync(s => s.Key == "CraftingOptimization");
+        if (optSetting is not null && Enum.TryParse<CraftingOptimization>(optSetting.Value, out var opt))
+            _goal.Optimization = opt;
+
+        if (!CraftingData.IsInitialized)
+            await InitializeData();
+        else
+            LoadStats();
+
+        await LoadCurrencyIconsAsync();
+        CurrencyDisplay.OnChanged += OnCurrencyChanged;
+    }
+
+    private void OnCurrencyChanged()
+    {
+        if (!_disposed)
+            InvokeAsync(StateHasChanged);
+    }
+
+    private async Task InitializeData()
+    {
+        _loading = true;
+        StateHasChanged();
+        await Task.Yield();
+
+        try
+        {
+            await Task.WhenAll(
+                Task.Run(() => CraftingData.InitializeAsync()),
+                Task.Run(() => StatData.InitializeAsync()),
+                Task.Run(() => BaseItemData.InitializeAsync()));
+            LoadStats();
+
+            if (!string.IsNullOrEmpty(_league))
+                await Task.Run(() => CraftingData.UpdateMarketPricesAsync(_league));
+        }
+        catch (Exception ex)
+        {
+            _parseError = $"Failed to load crafting data: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task RetryMarketPrices()
+    {
+        if (string.IsNullOrEmpty(_league)) return;
+        try
+        {
+            await CraftingData.UpdateMarketPricesAsync(_league);
+            CurrencyDisplay.UpdateDivinePrice(CraftingData.GetMarketPrice("Divine Orb"));
+        }
+        catch
+        {
+        }
+    }
+
+    private void LoadStats()
+    {
+        var bases = CraftingData.GetCraftableBases();
+        _craftingBaseCount = bases.Count;
+        _craftingModCount = CraftingData.TotalModCount;
+        CurrencyDisplay.UpdateDivinePrice(CraftingData.GetMarketPrice("Divine Orb"));
+        _allItemClasses = bases.Select(b => b.ItemClass).Distinct().OrderBy(c => c).ToList();
+    }
+
+    private async Task AnalyzeItemAsync()
+    {
+        _parseError = null;
+        _plan = null;
+        _recipe = null;
+        _goal = new CraftingGoal { Optimization = _goal.Optimization };
+
+        if (string.IsNullOrWhiteSpace(_clipboardInput))
+        {
+            _parseError = "Paste item text first.";
+            return;
+        }
+
+        var input = _clipboardInput;
+        _craftableItem = await Task.Run(() => ItemAnalyzer.AnalyzeItem(input));
+        if (_craftableItem is null)
+        {
+            _parseError = "Could not parse item. Make sure it's a craftable equipment item.";
+            return;
+        }
+
+        if (_useWhiteBase)
+        {
+            _craftableItem.Prefixes.Clear();
+            _craftableItem.Suffixes.Clear();
+            _craftableItem.FracturedMods.Clear();
+            _craftableItem.HasDesecrateMod = false;
+            _craftableItem.Rarity = ItemRarity.Normal;
+            ApplyBaseMarketProfile(_craftableItem);
+        }
+
+        await Task.Run(RefreshModPool);
+        if (!_useWhiteBase)
+            AutoSelectDetectedMods();
+    }
+
+    private void AutoSelectDetectedMods()
+    {
+        if (_craftableItem is null) return;
+        _goal = new CraftingGoal { Optimization = _goal.Optimization };
+
+        foreach (var mod in _craftableItem.Prefixes)
+        {
+            _goal.DesiredMods.Add(new GoalMod
+            {
+                ModGroup = mod.Definition.Group,
+                DisplayText = mod.Definition.Text ?? mod.Definition.Name,
+                SlotType = ModSlotType.Prefix,
+                MinTier = mod.Definition.Tier,
+            });
+        }
+        foreach (var mod in _craftableItem.Suffixes)
+        {
+            _goal.DesiredMods.Add(new GoalMod
+            {
+                ModGroup = mod.Definition.Group,
+                DisplayText = mod.Definition.Text ?? mod.Definition.Name,
+                SlotType = ModSlotType.Suffix,
+                MinTier = mod.Definition.Tier,
+            });
+        }
+    }
+
+    private void ApplyBaseMarketProfile(CraftableItem item)
+    {
+        var profile = _baseMarketProfile switch
+        {
+            "exceptional-sockets" => CraftingBaseMarketProfile.ExceptionalSockets,
+            "exceptional-quality" => CraftingBaseMarketProfile.ExceptionalQuality,
+            _ => CraftingBaseMarketProfile.Normal,
+        };
+
+        item.BaseMarketProfile = profile;
+        item.ExceptionalSockets = profile == CraftingBaseMarketProfile.ExceptionalSockets
+            ? Math.Clamp(_exceptionalSockets, 2, 3)
+            : null;
+        item.ExceptionalQuality = profile == CraftingBaseMarketProfile.ExceptionalQuality
+            ? Math.Clamp(_exceptionalQuality, 23, 30)
+            : null;
+        item.Sockets = item.ExceptionalSockets ?? item.Sockets;
+        item.Quality = item.ExceptionalQuality ?? item.Quality;
+        item.BaseMarketPriceChaos = null;
+    }
+
+    private void ClearItem()
+    {
+        _craftableItem = null;
+        _clipboardInput = "";
+        _plan = null;
+        _recipe = null;
+        _sideAnalysis = null;
+        _startingEval = null;
+        _scenarioTradePrices.Clear();
+        _tradeErrors.Clear();
+        _goal = new CraftingGoal { Optimization = _goal.Optimization };
+        _fullModPool = [];
+        _plannerCompact = false;
+        _showSavePrompt = false;
+    }
+
+    private async Task ShowSavedPresets()
+    {
+        _inputMode = "saved";
+        _presets = await PresetService.GetAllPresetsAsync();
+    }
+
+    private void ShowSavePresetPrompt()
+    {
+        var poolSuffix = _goal.OptionalPool.Count > 0 ? $" +{_goal.OptionalPool.Count} pool" : "";
+        _presetName = $"{_craftableItem?.BaseName} — {_goal.DesiredMods.Count} mods{poolSuffix}";
+        _showSavePrompt = true;
+    }
+
+    private async Task SavePresetAsync()
+    {
+        if (_craftableItem is null || string.IsNullOrWhiteSpace(_presetName)) return;
+
+        var preset = new CraftingPreset
+        {
+            Name = _presetName.Trim(),
+            BaseItemId = _craftableItem.BaseItemId,
+            BaseName = _craftableItem.BaseName,
+            ItemClass = _craftableItem.ItemClass,
+            ItemLevel = _craftableItem.ItemLevel,
+            Mods = _goal.DesiredMods.Select(g => new PresetMod
+            {
+                ModGroup = g.ModGroup,
+                ExclusionGroup = g.ExclusionGroup,
+                DisplayText = g.DisplayText,
+                SlotType = g.SlotType?.ToString(),
+                MinTier = g.MinTier,
+            }).ToList(),
+            PoolMods = _goal.OptionalPool.Select(g => new PresetMod
+            {
+                ModGroup = g.ModGroup,
+                ExclusionGroup = g.ExclusionGroup,
+                DisplayText = g.DisplayText,
+                SlotType = g.SlotType?.ToString(),
+                MinTier = g.MinTier,
+            }).ToList(),
+        };
+
+        await PresetService.SavePresetAsync(preset);
+        _showSavePrompt = false;
+    }
+
+    private async Task SavePresetKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(_presetName))
+            await SavePresetAsync();
+    }
+
+    private async Task LoadPresetAsync(CraftingPreset preset)
+    {
+        _parseError = null;
+        _plan = null;
+        _recipe = null;
+        _sideAnalysis = null;
+        _startingEval = null;
+        _scenarioTradePrices.Clear();
+        _tradeErrors.Clear();
+        _goal = new CraftingGoal { Optimization = _goal.Optimization };
+
+        var baseItem = CraftingData.GetBaseItem(preset.BaseItemId);
+        if (baseItem is null)
+        {
+            _parseError = $"Base item '{preset.BaseName}' not found in loaded data.";
+            return;
+        }
+
+        _selectedItemClass = preset.ItemClass;
+        _selectedBaseId = preset.BaseItemId;
+        _theoryCraftIlvl = preset.ItemLevel;
+
+        _craftableItem = new CraftableItem
+        {
+            BaseItemId = baseItem.Id,
+            BaseName = baseItem.Name,
+            ItemClass = baseItem.ItemClass,
+            Tags = baseItem.Tags.ToList(),
+            ItemLevel = preset.ItemLevel,
+            Rarity = ItemRarity.Normal,
+        };
+
+        await Task.Run(RefreshModPool);
+
+        foreach (var pm in preset.Mods)
+        {
+            var slotType = pm.SlotType is not null ? Enum.Parse<ModSlotType>(pm.SlotType) : (ModSlotType?)null;
+            var mod = _allModsForBase.FirstOrDefault(m =>
+                m.Group == pm.ModGroup &&
+                (pm.MinTier is null || m.Tier == pm.MinTier) &&
+                (slotType is null || m.SlotType == slotType));
+
+            if (mod is not null)
+                SelectTier(mod);
+        }
+
+        foreach (var pm in preset.PoolMods)
+        {
+            var slotType = pm.SlotType is not null ? Enum.Parse<ModSlotType>(pm.SlotType) : (ModSlotType?)null;
+            var mod = _allModsForBase.FirstOrDefault(m =>
+                m.Group == pm.ModGroup &&
+                (pm.MinTier is null || m.Tier == pm.MinTier) &&
+                (slotType is null || m.SlotType == slotType));
+
+            if (mod is not null)
+                SelectTierForPool(mod);
+        }
+    }
+
+    private async Task DeletePresetAsync(CraftingPreset preset)
+    {
+        await PresetService.DeletePresetAsync(preset.Id);
+        _presets.RemoveAll(p => p.Id == preset.Id);
+    }
+
+    private void ExpandPlanner()
+    {
+        _plannerCompact = false;
+    }
+
+    private void FilterBases()
+    {
+        _filteredBases = string.IsNullOrEmpty(_selectedItemClass)
+            ? []
+            : CraftingData.GetCraftableBases()
+                .Where(b => b.ItemClass == _selectedItemClass)
+                .OrderBy(b => b.DropLevel)
+                .ThenBy(b => b.Name)
+                .ToList();
+        _selectedBaseId = "";
+        _baseDropdownOpen = false;
+        _baseSearch = "";
+        RebuildDefenseChips();
+    }
+
+    private static string? GetDefenseType(BaseItemDefenses d)
+    {
+        bool hasAr = d.Armour is > 0;
+        bool hasEv = d.Evasion is > 0;
+        bool hasEs = d.EnergyShield is > 0;
+
+        return (hasAr, hasEv, hasEs) switch
+        {
+            (true, true, true) => "AR/EV/ES",
+            (true, true, false) => "AR/EV",
+            (true, false, true) => "AR/ES",
+            (false, true, true) => "EV/ES",
+            (true, false, false) => "AR",
+            (false, true, false) => "EV",
+            (false, false, true) => "ES",
+            _ => null
+        };
+    }
+
+    private static string FormatDefenseStats(BaseItemDefenses d)
+    {
+        var parts = new List<string>();
+        if (d.Armour is > 0) parts.Add($"{d.Armour} AR");
+        if (d.Evasion is > 0) parts.Add($"{d.Evasion} EV");
+        if (d.EnergyShield is > 0) parts.Add($"{d.EnergyShield} ES");
+        return string.Join("  ", parts);
+    }
+
+    private record BaseDisplayItem(CraftingBaseItem Base, int Rank, string DefenseType, string StatDisplay);
+    private record BaseGroup(string Label, int SortOrder, List<BaseDisplayItem> Items);
+    private class DefenseChip { public string Label { get; init; } = ""; public bool Active { get; set; } = true; }
+
+    private void RebuildDefenseChips()
+    {
+        var types = new HashSet<string>();
+        foreach (var b in _filteredBases)
+        {
+            var def = BaseItemData.GetBaseDefenses(b.Name);
+            var dt = def is not null ? GetDefenseType(def) : null;
+            if (dt is not null) types.Add(dt);
+        }
+        var order = new[] { "AR", "EV", "ES", "AR/EV", "AR/ES", "EV/ES", "AR/EV/ES" };
+        _defenseChips = order.Where(types.Contains).Select(t => new DefenseChip { Label = t }).ToList();
+        if (_filteredBases.Any(b => BaseItemData.GetBaseDefenses(b.Name) is null))
+            _defenseChips.Add(new DefenseChip { Label = "Other" });
+    }
+
+    private void ToggleDefenseChip(DefenseChip chip)
+    {
+        bool isOnlyActive = chip.Active && _defenseChips.Count(c => c.Active) == 1;
+        if (isOnlyActive)
+        {
+            foreach (var c in _defenseChips) c.Active = true;
+        }
+        else
+        {
+            foreach (var c in _defenseChips) c.Active = c == chip;
+        }
+    }
+
+    private async Task OpenBaseDropdown()
+    {
+        _baseDropdownOpen = true;
+        _baseSearch = "";
+        await Task.Yield();
+        await _baseSearchRef.FocusAsync();
+    }
+
+    private void SelectBase(CraftingBaseItem b)
+    {
+        _selectedBaseId = b.Id;
+        _baseDropdownOpen = false;
+        _baseSearch = "";
+    }
+
+    private void CloseBaseDropdown()
+    {
+        _baseDropdownOpen = false;
+        _baseSearch = "";
+    }
+
+    private void OnBaseSearchKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            _baseDropdownOpen = false;
+            _baseSearch = "";
+        }
+    }
+
+    private BaseDisplayItem? GetSelectedBaseDisplay()
+    {
+        var b = _filteredBases.FirstOrDefault(x => x.Id == _selectedBaseId);
+        if (b is null) return null;
+        var def = BaseItemData.GetBaseDefenses(b.Name);
+        var defType = def is not null ? GetDefenseType(def) : null;
+        return new BaseDisplayItem(b, def?.Rank ?? 0, defType ?? "Other", def is not null ? FormatDefenseStats(def) : "");
+    }
+
+    private List<BaseGroup> GetGroupedBases()
+    {
+        var activeTypes = _defenseChips.Where(c => c.Active).Select(c => c.Label).ToHashSet();
+        var searchLower = _baseSearch.ToLowerInvariant();
+
+        var groupOrder = new Dictionary<string, (string Label, int Order)>
+        {
+            ["AR"] = ("Pure Armour", 1),
+            ["EV"] = ("Pure Evasion", 2),
+            ["ES"] = ("Pure Energy Shield", 3),
+            ["AR/EV"] = ("Armour / Evasion", 4),
+            ["AR/ES"] = ("Armour / ES", 5),
+            ["EV/ES"] = ("Evasion / ES", 6),
+            ["AR/EV/ES"] = ("Armour / Evasion / ES", 7),
+            ["Other"] = ("Other", 8),
+        };
+
+        var groups = new Dictionary<string, List<BaseDisplayItem>>();
+
+        foreach (var b in _filteredBases)
+        {
+            if (!string.IsNullOrEmpty(searchLower) && !b.Name.ToLowerInvariant().Contains(searchLower))
+                continue;
+
+            var def = BaseItemData.GetBaseDefenses(b.Name);
+            var defType = def is not null ? GetDefenseType(def) : null;
+            var key = defType ?? "Other";
+
+            if (!activeTypes.Contains(key)) continue;
+
+            if (!groups.ContainsKey(key)) groups[key] = [];
+            groups[key].Add(new BaseDisplayItem(b, def?.Rank ?? 0, key, def is not null ? FormatDefenseStats(def) : ""));
+        }
+
+        return groups
+            .Select(g => new BaseGroup(
+                groupOrder.TryGetValue(g.Key, out var info) ? info.Label : g.Key,
+                groupOrder.TryGetValue(g.Key, out var info2) ? info2.Order : 99,
+                g.Key == "Other"
+                    ? g.Value.OrderByDescending(x => x.Base.DropLevel).ToList()
+                    : g.Value.OrderBy(x => x.Rank).ToList()))
+            .OrderBy(g => g.SortOrder)
+            .ToList();
+    }
+
+    private async Task CreateFromBase()
+    {
+        _parseError = null;
+        _plan = null;
+        _recipe = null;
+        _goal = new CraftingGoal { Optimization = _goal.Optimization };
+
+        var baseItem = CraftingData.GetBaseItem(_selectedBaseId);
+        if (baseItem is null)
+        {
+            _parseError = "Base item not found.";
+            return;
+        }
+
+        _craftableItem = new CraftableItem
+        {
+            BaseItemId = baseItem.Id,
+            BaseName = baseItem.Name,
+            ItemClass = baseItem.ItemClass,
+            Tags = baseItem.Tags.ToList(),
+            ItemLevel = _theoryCraftIlvl,
+            Rarity = ItemRarity.Normal,
+        };
+        ApplyBaseMarketProfile(_craftableItem);
+
+        await Task.Run(RefreshModPool);
+    }
+
+    private void RefreshModPool()
+    {
+        if (_craftableItem is null) return;
+        _fullModPool = CraftingData.GetModPool(_craftableItem.BaseItemId, _craftableItem.ItemLevel);
+        _allModsForBase = CraftingData.GetModPool(_craftableItem.BaseItemId, 100);
+        var lichMods = CraftingData.GetLichModsForItem(_craftableItem);
+        var essenceMods = CraftingData.GetEssenceModsForItem(_craftableItem);
+        _allModsForBase = [.._allModsForBase, ..lichMods, ..essenceMods];
+
+        _essenceGuaranteeMap.Clear();
+        _essenceGuaranteedTierNums.Clear();
+        foreach (var group in _allModsForBase
+            .Where(m => !m.IsEssenceOnly && !m.IsLichExclusive)
+            .Select(m => m.Group)
+            .Distinct())
+        {
+            var essences = CraftingData.FindEssenceForMod(group, _craftableItem.ItemClass);
+            if (essences.Count > 0)
+            {
+                _essenceGuaranteeMap[group] = essences;
+                var groupMods = _allModsForBase.Where(m => m.Group == group && !m.IsEssenceOnly).ToList();
+                var tierNums = new HashSet<int>();
+                foreach (var ess in essences)
+                {
+                    var (_, modText) = ess.GetModForItemClass(_craftableItem.ItemClass);
+                    var rangeMatch = Regex.Match(modText, @"\((\d+)-(\d+)\)");
+                    if (rangeMatch.Success)
+                    {
+                        var essMin = int.Parse(rangeMatch.Groups[1].Value);
+                        var essMax = int.Parse(rangeMatch.Groups[2].Value);
+                        var match = groupMods.FirstOrDefault(m =>
+                            m.Stats.Count > 0 && m.Stats[0].Min == essMin && m.Stats[0].Max == essMax);
+                        if (match is not null)
+                            tierNums.Add(match.Tier);
+                    }
+                }
+                if (tierNums.Count > 0)
+                    _essenceGuaranteedTierNums[group] = tierNums;
+            }
+        }
+    }
+
+    private record ModGroupInfo(string GroupKey, string GroupName, ModSlotType SlotType, List<ModDefinition> Tiers, bool IsEssenceMirror = false);
+
+    private List<ModGroupInfo> GetTreeGroups(ModSlotType side)
+    {
+        var pool = _allModsForBase.Where(m => m.SlotType == side);
+
+        if (!string.IsNullOrEmpty(_modSearch))
+        {
+            var search = _modSearch.ToLowerInvariant();
+            pool = pool.Where(m =>
+                (m.Text?.ToLowerInvariant().Contains(search) ?? false) ||
+                m.Name.ToLowerInvariant().Contains(search) ||
+                m.Group.ToLowerInvariant().Contains(search));
+        }
+
+        var groups = pool
+            .GroupBy(m => m.Group)
+            .Select(g => new ModGroupInfo(
+                $"{side}_{g.Key}",
+                g.Key,
+                side,
+                g.OrderBy(m => m.Tier).ToList()))
+            .ToList();
+
+        foreach (var (groupName, _) in _essenceGuaranteeMap)
+        {
+            var normalGroup = groups.FirstOrDefault(g => g.GroupName == groupName && !g.IsEssenceMirror);
+            if (normalGroup is not null && normalGroup.SlotType == side)
+            {
+                var tiers = _essenceGuaranteedTierNums.TryGetValue(groupName, out var matched)
+                    ? normalGroup.Tiers.Where(t => matched.Contains(t.Tier)).OrderBy(t => t.Tier).ToList()
+                    : normalGroup.Tiers;
+                if (tiers.Count > 0)
+                    groups.Add(new ModGroupInfo($"ess_{side}_{groupName}", groupName, side, tiers, IsEssenceMirror: true));
+            }
+        }
+
+        return groups
+            .OrderBy(g => g.Tiers[0].IsLichExclusive ? 1 : g.Tiers[0].IsEssenceOnly ? 2 : g.IsEssenceMirror ? 3 : 0)
+            .ThenBy(g => g.Tiers[0].Group)
+            .ToList();
+    }
+
+    private int GetDisplayTier(GoalMod goal)
+    {
+        if (goal.SlotType is null || !goal.MinTier.HasValue) return 1;
+        var groups = GetTreeGroups(goal.SlotType.Value);
+        var group = groups.FirstOrDefault(g => g.GroupName == goal.ModGroup);
+        if (group is null) return 1;
+        var idx = group.Tiers.FindIndex(t => t.Tier == goal.MinTier.Value);
+        return idx >= 0 ? idx + 1 : 1;
+    }
+
+    private int GetTotalWeight(ModSlotType side)
+    {
+        return _fullModPool
+            .Where(m => m.SlotType == side)
+            .Sum(m => m.Weight);
+    }
+
+    private void ToggleExpand(string groupKey)
+    {
+        if (_expandedGroups.Contains(groupKey))
+        {
+            _expandedGroups.Remove(groupKey);
+        }
+        else
+        {
+            _expandedGroups.Clear();
+            _expandedGroups.Add(groupKey);
+            _allExpanded = false;
+        }
+    }
+
+    private void ToggleExpandAll()
+    {
+        if (_allExpanded)
+        {
+            _expandedGroups.Clear();
+            _allExpanded = false;
+        }
+        else
+        {
+            foreach (var g in GetTreeGroups(ModSlotType.Prefix).Concat(GetTreeGroups(ModSlotType.Suffix)))
+                _expandedGroups.Add(g.GroupKey);
+            _allExpanded = true;
+        }
+    }
+
+    private void SelectTier(ModDefinition mod, MouseEventArgs? e = null)
+    {
+        if (mod.RequiredLevel > (_craftableItem?.ItemLevel ?? 0)) return;
+
+        bool isShiftClick = e?.ShiftKey == true;
+
+        if (isShiftClick)
+        {
+            SelectTierForPool(mod);
+            return;
+        }
+
+        var existing = _goal.DesiredMods.FirstOrDefault(g => g.ModGroup == mod.Group);
+        var familyConflict = existing is null
+            ? _goal.DesiredMods.FirstOrDefault(g => g.Family == mod.Family && g.ModGroup != mod.Group)
+            : null;
+        if (existing is null && familyConflict is not null)
+            return;
+        if (existing is null && mod.IsLichExclusive && IsLichBlockedByOppositeSide(mod.SlotType))
+            return;
+
+        var inPool = _goal.OptionalPool.FirstOrDefault(g => g.ModGroup == mod.Group);
+
+        if (existing is not null)
+        {
+            if (inPool is not null) _goal.OptionalPool.Remove(inPool);
+            if (existing.MinTier == mod.Tier)
+            {
+                _goal.DesiredMods.Remove(existing);
+            }
+            else
+            {
+                _goal.DesiredMods.Remove(existing);
+                _goal.DesiredMods.Add(new GoalMod
+                {
+                    ModGroup = mod.Group,
+                    ExclusionGroup = mod.ExclusionGroup,
+                    DisplayText = mod.Text ?? mod.Name,
+                    SlotType = mod.SlotType,
+                    MinTier = mod.Tier,
+                });
+            }
+        }
+        else
+        {
+            if (IsSlotCapped(mod.SlotType)) return;
+            if (inPool is not null) _goal.OptionalPool.Remove(inPool);
+            _goal.DesiredMods.Add(new GoalMod
+            {
+                ModGroup = mod.Group,
+                ExclusionGroup = mod.ExclusionGroup,
+                DisplayText = mod.Text ?? mod.Name,
+                SlotType = mod.SlotType,
+                MinTier = mod.Tier,
+            });
+        }
+        _plan = null;
+        _recipe = null;
+        _lastSelectedGroup = mod.Group;
+        ClearSelectionFlash();
+    }
+
+    private void SelectTierForPool(ModDefinition mod)
+    {
+        var existingPool = _goal.OptionalPool.FirstOrDefault(g => g.ModGroup == mod.Group);
+        if (existingPool is not null)
+        {
+            if (existingPool.MinTier == mod.Tier)
+                _goal.OptionalPool.Remove(existingPool);
+            else
+            {
+                _goal.OptionalPool.Remove(existingPool);
+                _goal.OptionalPool.Add(new GoalMod
+                {
+                    ModGroup = mod.Group,
+                    ExclusionGroup = mod.ExclusionGroup,
+                    DisplayText = mod.Text ?? mod.Name,
+                    SlotType = mod.SlotType,
+                    MinTier = mod.Tier,
+                });
+            }
+        }
+        else
+        {
+            if (_goal.DesiredMods.Any(g => g.ModGroup == mod.Group)) return;
+            if (mod.IsEssenceOnly) return;
+            if (mod.IsLichExclusive) return;
+            if (_craftableItem?.OccupiedGroups.Contains(mod.Family) == true) return;
+            if (IsPoolSlotBlocked(mod.SlotType)) return;
+            if (_goal.DesiredMods.Concat(_goal.OptionalPool).Any(g => g.Family == mod.Family && g.ModGroup != mod.Group)) return;
+
+            _goal.OptionalPool.Add(new GoalMod
+            {
+                ModGroup = mod.Group,
+                ExclusionGroup = mod.ExclusionGroup,
+                DisplayText = mod.Text ?? mod.Name,
+                SlotType = mod.SlotType,
+                MinTier = mod.Tier,
+            });
+        }
+        _plan = null;
+        _recipe = null;
+        _lastSelectedGroup = mod.Group;
+        ClearSelectionFlash();
+    }
+
+    private void RemovePoolMod(GoalMod goal)
+    {
+        _goal.OptionalPool.Remove(goal);
+        _plan = null;
+        _recipe = null;
+    }
+
+    private bool IsPoolSlotBlocked(ModSlotType slotType)
+    {
+        var mandatoryCount = _goal.DesiredMods.Count(g => g.SlotType == slotType);
+        return mandatoryCount >= 3;
+    }
+
+    private async Task SetOptimization(CraftingOptimization mode)
+    {
+        _goal.Optimization = mode;
+        _plan = null;
+        _recipe = null;
+        var setting = await DbContext.Settings.FirstOrDefaultAsync(s => s.Key == "CraftingOptimization");
+        if (setting is not null) setting.Value = mode.ToString();
+        else DbContext.Settings.Add(new SettingEntity { Key = "CraftingOptimization", Value = mode.ToString() });
+        await DbContext.SaveChangesAsync();
+    }
+
+    private bool IsSlotCapped(ModSlotType slotType)
+    {
+        var count = _goal.DesiredMods.Count(g => g.SlotType == slotType);
+        return count >= 3;
+    }
+
+    private bool IsLichGoal(GoalMod goal) =>
+        _allModsForBase.Any(m => m.Group == goal.ModGroup && m.IsLichExclusive);
+
+    private bool IsLichBlockedByOppositeSide(ModSlotType side) =>
+        _goal.DesiredMods.Concat(_goal.OptionalPool).Any(g =>
+            g.SlotType != side &&
+            _allModsForBase.Any(m => m.Group == g.ModGroup && m.IsLichExclusive));
+
+    private string? CurrencyIcon(string currencyName) => CurrencyDisplay.CurrencyIcon(currencyName);
+
+    private static string ResolveIcon(string url)
+    {
+        if (url.StartsWith('/'))
+            return $"https://web.poecdn.com{url}";
+        return url;
+    }
+
+    private async Task LoadCurrencyIconsAsync()
+    {
+        if (string.IsNullOrEmpty(_league)) return;
+        try
+        {
+            var icons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var categories = new[]
+            {
+                Sift.Core.Models.PricingCategory.Currency,
+                Sift.Core.Models.PricingCategory.AbyssalBones,
+                Sift.Core.Models.PricingCategory.Essences,
+                Sift.Core.Models.PricingCategory.Omens,
+            };
+            foreach (var category in categories)
+            {
+                var entries = await PricingCache.GetEntriesAsync(_league, category);
+                foreach (var e in entries)
+                {
+                    if (!string.IsNullOrEmpty(e.Icon))
+                        icons.TryAdd(e.Name, ResolveIcon(e.Icon));
+
+                    if (e.Name.Equals("Divine Orb", StringComparison.OrdinalIgnoreCase) && e.ChaosValue > 0)
+                        CurrencyDisplay.UpdateDivinePrice((decimal)e.ChaosValue);
+                }
+            }
+            if (icons.Count > 0)
+                CurrencyDisplay.UpdateCurrencyIcons(icons);
+        }
+        catch
+        {
+        }
+    }
+
+    private void RemoveDetectedMod(CraftedMod mod, ModSlotType slotType)
+    {
+        if (_craftableItem is null) return;
+        if (slotType == ModSlotType.Prefix)
+            _craftableItem.Prefixes.Remove(mod);
+        else
+            _craftableItem.Suffixes.Remove(mod);
+
+        var matchingGoal = _goal.DesiredMods.FirstOrDefault(g => g.ModGroup == mod.Definition.Group);
+        if (matchingGoal is not null)
+            _goal.DesiredMods.Remove(matchingGoal);
+
+        _plan = null;
+        _recipe = null;
+        _sideAnalysis = null;
+        _startingEval = null;
+        _scenarioTradePrices.Clear();
+        _tradeErrors.Clear();
+    }
+
+    private void SelectRecipe(int index)
+    {
+        if (_plan is null || index < 0 || index >= _plan.Recipes.Count) return;
+        _selectedRecipeIndex = index;
+        _recipe = _plan.Recipes[index];
+        _expandedStep = null;
+    }
+
+    private void RemoveGoal(GoalMod goal)
+    {
+        _goal.DesiredMods.Remove(goal);
+        _plan = null;
+        _recipe = null;
+        _plannerCompact = false;
+    }
+
+    private void ClearAllGoals()
+    {
+        _goal.DesiredMods.Clear();
+        _goal.OptionalPool.Clear();
+        _plan = null;
+        _recipe = null;
+        _sideAnalysis = null;
+        _startingEval = null;
+        _scenarioTradePrices.Clear();
+        _tradeErrors.Clear();
+        _plannerCompact = false;
+    }
+
+    private async Task PlanRecipeAsync()
+    {
+        if (_craftableItem is null || (_goal.DesiredMods.Count == 0 && _goal.OptionalPool.Count == 0)) return;
+
+        _planning = true;
+        _plan = null;
+        _recipe = null;
+        _sideAnalysis = null;
+        _startingEval = null;
+        _scenarioTradePrices.Clear();
+        _tradeErrors.Clear();
+        StateHasChanged();
+        await Task.Yield();
+
+        try
+        {
+            var item = _craftableItem;
+            var goal = _goal;
+            _sideAnalysis = await Task.Run(() => Planner.AnalyzeSides(item, goal));
+            _startingEval = await Task.Run(() => Planner.EvaluateStartingPoint(item, goal, _league));
+            _plan = await Task.Run(() => Planner.PlanRecipes(item, goal));
+            _selectedRecipeIndex = _plan.RecommendedIndex;
+            _recipe = _plan.Recommended;
+            _expandedStep = null;
+            _plannerCompact = true;
+
+            _ = FetchStartingPointPricesAsync();
+        }
+        finally
+        {
+            _planning = false;
+        }
+    }
+
+    private record TradePriceResult(decimal? MinPrice, decimal? MaxPrice, string? Currency, int ListingCount, string TradeUrl);
+
+    private async Task FetchStartingPointPricesAsync()
+    {
+        _tradeCts?.Cancel();
+        _tradeCts?.Dispose();
+        var cts = _tradeCts = new CancellationTokenSource();
+        var ct = cts.Token;
+
+        var eval = _startingEval;
+        if (eval is null) return;
+
+        _tradeLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var isFirst = true;
+            var basePriceChanged = false;
+            foreach (var scenario in eval.AllScenarios)
+            {
+                if (scenario.TradeQuery is null) continue;
+                if (string.IsNullOrEmpty(scenario.TradeQuery.League)) continue;
+                ct.ThrowIfCancellationRequested();
+
+                if (!isFirst)
+                    await Task.Delay(1200, ct);
+                isFirst = false;
+
+                try
+                {
+                    var search = await TradeApi.SearchAsync(scenario.TradeQuery, ct);
+                    var tradeUrl = $"https://www.pathofexile.com/trade2/search/poe2/{Uri.EscapeDataString(scenario.TradeQuery.League)}/{search.QueryId}";
+
+                    if (search.Total > 0 && search.ResultIds.Count > 0)
+                    {
+                        var fetchIds = search.ResultIds.Take(5).ToList();
+                        var listings = await TradeApi.FetchListingsAsync(search.QueryId, fetchIds, ct);
+
+                        if (listings.Count > 0)
+                        {
+                            var prices = listings.Select(l => (decimal)l.Price.Amount).ToList();
+                            var result = new TradePriceResult(
+                                prices.Min(), prices.Max(), listings[0].Price.Currency, search.Total, tradeUrl);
+                            _scenarioTradePrices[scenario.Type] = result;
+                            if (scenario.Type == StartingScenarioType.BaseFromTrade)
+                                basePriceChanged |= TryApplyBaseTradePrice(result);
+                        }
+                        else
+                        {
+                            _scenarioTradePrices[scenario.Type] = new TradePriceResult(
+                                null, null, null, 0, tradeUrl);
+                        }
+                    }
+                    else
+                    {
+                        _scenarioTradePrices[scenario.Type] = new TradePriceResult(
+                            null, null, null, 0, tradeUrl);
+                    }
+                    StateHasChanged();
+                }
+                catch (HttpRequestException ex)
+                {
+                    Console.WriteLine($"[Sift] Trade lookup failed for {scenario.Type}: {ex.Message}");
+                    if (_tradeCts == cts)
+                    {
+                        _tradeErrors.Add(scenario.Type);
+                        StateHasChanged();
+                    }
+                }
+            }
+
+            if (basePriceChanged)
+                await ReplanRecipeAfterBasePriceAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (_tradeCts == cts)
+            {
+                _tradeLoading = false;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private bool TryApplyBaseTradePrice(TradePriceResult result)
+    {
+        if (_craftableItem is null || result.MinPrice is not > 0m || string.IsNullOrWhiteSpace(result.Currency))
+            return false;
+
+        var chaosPrice = ConvertTradePriceToChaos(result.MinPrice.Value, result.Currency);
+        if (chaosPrice <= 0m)
+            return false;
+
+        var current = _craftableItem.BaseMarketPriceChaos;
+        if (current.HasValue && Math.Abs(current.Value - chaosPrice) < 0.01m)
+            return false;
+
+        _craftableItem.BaseMarketPriceChaos = chaosPrice;
+        return true;
+    }
+
+    private decimal ConvertTradePriceToChaos(decimal amount, string currency)
+    {
+        if (amount <= 0m) return 0m;
+
+        if (currency.Contains("chaos", StringComparison.OrdinalIgnoreCase))
+            return amount;
+
+        if (currency.Contains("divine", StringComparison.OrdinalIgnoreCase))
+        {
+            var divinePrice = CurrencyDisplay.DivinePrice > 0m
+                ? CurrencyDisplay.DivinePrice
+                : CraftingData.GetMarketPrice("Divine Orb");
+            return divinePrice > 0m ? amount * divinePrice : 0m;
+        }
+
+        if (currency.Contains("exalt", StringComparison.OrdinalIgnoreCase))
+        {
+            var exaltPrice = CraftingData.GetMarketPrice("Exalted Orb");
+            return exaltPrice > 0m ? amount * exaltPrice : amount;
+        }
+
+        var normalized = NormalizeTradeCurrencyName(currency);
+        var price = CraftingData.GetMarketPrice(normalized);
+        return price > 0m ? amount * price : amount;
+    }
+
+    private static string NormalizeTradeCurrencyName(string currency)
+    {
+        var parts = currency
+            .Replace('-', ' ')
+            .Replace('_', ' ')
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+        return string.Join(" ", parts.Select(p =>
+            p.Length == 0 ? p : char.ToUpperInvariant(p[0]) + p[1..].ToLowerInvariant()));
+    }
+
+    private async Task ReplanRecipeAfterBasePriceAsync(CancellationToken ct)
+    {
+        if (_craftableItem is null || (_goal.DesiredMods.Count == 0 && _goal.OptionalPool.Count == 0))
+            return;
+
+        var item = _craftableItem;
+        var goal = _goal;
+        _sideAnalysis = await Task.Run(() => Planner.AnalyzeSides(item, goal), ct);
+        _startingEval = await Task.Run(() => Planner.EvaluateStartingPoint(item, goal, _league), ct);
+        _plan = await Task.Run(() => Planner.PlanRecipes(item, goal), ct);
+        _selectedRecipeIndex = _plan.RecommendedIndex;
+        _recipe = _plan.Recommended;
+        _plannerCompact = true;
+        StateHasChanged();
+    }
+
+    private static string FallbackTradeUrl(TradeQuery query)
+    {
+        var league = Uri.EscapeDataString(query.League);
+        return $"https://www.pathofexile.com/trade2/search/poe2/{league}";
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        CurrencyDisplay.OnChanged -= OnCurrencyChanged;
+        _tradeCts?.Cancel();
+        _tradeCts?.Dispose();
+    }
+
+    private async Task RefreshData()
+    {
+        _loading = true;
+        StateHasChanged();
+        await Task.Yield();
+        try
+        {
+            await Task.WhenAll(
+                Task.Run(() => CraftingData.InitializeAsync()),
+                Task.Run(() => StatData.InitializeAsync()));
+            LoadStats();
+
+            if (!string.IsNullOrEmpty(_league))
+                await Task.Run(() => CraftingData.UpdateMarketPricesAsync(_league));
+
+            if (_craftableItem is not null)
+                await Task.Run(RefreshModPool);
+        }
+        finally
+        {
+            _loading = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private static string FormatProbability(double p)
+    {
+        var oneIn = p > 0 ? (int)Math.Round(1.0 / p) : 0;
+        var pctStr = p.ToString("P2");
+
+        return oneIn > 1 ? $"{pctStr} (1 in {oneIn:N0})" : pctStr;
+    }
+
+    private static string FormatCost(decimal cost)
+    {
+        if (cost >= decimal.MaxValue / 2) return "---";
+        if (cost >= 1_000_000) return $"{cost / 1_000_000:F1}M";
+        if (cost >= 1000) return $"{cost / 1000:F1}k";
+        if (cost >= 1) return $"{cost:F0}";
+        if (cost >= 0.01m) return $"{cost:F2}";
+        return cost > 0 ? "<0.01" : "0";
+    }
+
+    private string DisplayCost(decimal chaosCost) => CurrencyDisplay.DisplayCost(chaosCost);
+    private string PrimaryCurrency => CurrencyDisplay.PrimaryCurrency;
+    private string PrimaryAlt => CurrencyDisplay.PrimaryAlt;
+
+    private static string StepTypeClass(RecipeStepType type) => type switch
+    {
+        RecipeStepType.SpamUntilHit or RecipeStepType.ErasureSpam or RecipeStepType.ChaosSlam => "step-spam",
+        RecipeStepType.AugmentSlot => "step-augment",
+        RecipeStepType.Augment => "step-augment",
+        RecipeStepType.Fracture => "step-fracture",
+        RecipeStepType.AnnulUnwanted or RecipeStepType.OmenAnnul or RecipeStepType.AnnulDown
+            or RecipeStepType.BaseRecovery => "step-annul",
+        RecipeStepType.DesecrateCycle or RecipeStepType.DesecratBlocker
+            or RecipeStepType.DesecrateDismiss or RecipeStepType.DesecrateCycleRecovery => "step-desecrate",
+        RecipeStepType.Essence => "step-essence",
+        RecipeStepType.Transmute or RecipeStepType.Regal => "step-transmute",
+        RecipeStepType.FillRemaining => "step-augment",
+        RecipeStepType.WhittlingCleanup or RecipeStepType.WhittlingRecovery => "step-whittling",
+        _ => "",
+    };
+
+    private static int GetStepPhase(RecipeStep step) => step.Phase switch
+    {
+        CraftingPhase.BuildPrimary => 1,
+        CraftingPhase.DescrateBlocker => 2,
+        CraftingPhase.Fracture => 3,
+        CraftingPhase.BuildSecondary => 4,
+        CraftingPhase.FillOptional => 5,
+        CraftingPhase.Cleanup => 6,
+        _ => 1,
+    };
+
+    private string PhaseName(int phase)
+    {
+        var hasFracture = _recipe?.Steps.Any(s => s.Type == RecipeStepType.Fracture) == true;
+        return phase switch
+        {
+            1 => "Build Primary Side",
+            2 => "Desecrate Blocker",
+            3 => "Fracture",
+            4 => hasFracture ? "Build Secondary Side" : "Exalt Goals",
+            5 => "Fill Optional Pool",
+            6 => "Cleanup & Fill",
+            _ => "",
+        };
+    }
+
+    private string PhaseClass(int phase)
+    {
+        var isPrefixPrimary = _sideAnalysis?.RecommendedFirstSide == ModSlotType.Prefix;
+        return phase switch
+        {
+            1 => isPrefixPrimary ? "phase-prefix" : "phase-suffix",
+            2 => "phase-utility",
+            3 => "phase-fracture",
+            4 => isPrefixPrimary ? "phase-suffix" : "phase-prefix",
+            5 => "phase-pool",
+            6 => "phase-utility",
+            _ => "",
+        };
+    }
+
+    private static bool IsSubStep(RecipeStepType type) => type is
+        RecipeStepType.WhittlingCleanup or RecipeStepType.WhittlingRecovery or
+        RecipeStepType.DesecrateDismiss or RecipeStepType.DesecrateCycleRecovery or
+        RecipeStepType.AnnulUnwanted or RecipeStepType.OmenAnnul or
+        RecipeStepType.AnnulDown or
+        RecipeStepType.BaseRecovery or
+        RecipeStepType.FillRemaining;
+
+    private static bool IsCheapStep(RecipeStep step) => step.RiskAdjustedCostChaos < 1m;
+
+    private record StepGroup(RecipeStep Primary, List<RecipeStep> Subs);
+
+    private static List<StepGroup> GroupSteps(List<RecipeStep> steps)
+    {
+        var groups = new List<StepGroup>();
+        foreach (var step in steps)
+        {
+            if (IsSubStep(step.Type) && groups.Count > 0)
+            {
+                groups.Last().Subs.Add(step);
+            }
+            else
+            {
+                var group = new StepGroup(step, new List<RecipeStep>());
+
+                if (groups.Count > 0)
+                {
+                    var prev = groups.Last();
+                    while (prev.Subs.Count > 0
+                        && prev.Subs[^1].Type is RecipeStepType.AnnulUnwanted
+                            or RecipeStepType.OmenAnnul)
+                    {
+                        var annul = prev.Subs[^1];
+                        prev.Subs.RemoveAt(prev.Subs.Count - 1);
+                        group.Subs.Insert(0, annul);
+                    }
+                }
+
+                groups.Add(group);
+            }
+        }
+        return groups;
+    }
+
+    private void ToggleStepExpand(int order)
+    {
+        _expandedStep = _expandedStep == order ? null : order;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex BracketPipePattern =
+        new(@"\[([^|\]]+)\|([^\]]+)\]", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex BracketPlainPattern =
+        new(@"\[([^\]]+)\]", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static string CleanModText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        text = BracketPipePattern.Replace(text, "$2");
+        text = BracketPlainPattern.Replace(text, "$1");
+        return text;
+    }
+
+    private static string WeightHeatStyle(double pct)
+    {
+        if (pct <= 0) return "";
+        var color = pct switch
+        {
+            >= 5.0 => "#22c55e",
+            >= 2.0 => "#a3e635",
+            >= 1.0 => "#eab308",
+            >= 0.5 => "#f97316",
+            _      => "#ef4444",
+        };
+        return $"color:{color}";
+    }
+
+    private async void ClearSelectionFlash()
+    {
+        await Task.Delay(400);
+        _lastSelectedGroup = null;
+        await InvokeAsync(StateHasChanged);
+    }
+
+}

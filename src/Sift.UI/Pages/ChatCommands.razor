@@ -1,0 +1,121 @@
+@page "/chat-commands"
+@namespace Sift.UI.Pages
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+
+@inject IChatCommandService ChatCommandService
+@implements IDisposable
+
+<div class="stash-page">
+    <h1 class="text-2xl font-bold text-zinc-100 mb-1">Chat Commands</h1>
+    <p class="text-sm text-zinc-500 mb-4">Bind hotkeys to send chat commands in POE2. <span class="text-zinc-600">@@last = last player who whispered you</span></p>
+
+    @if (_loading)
+    {
+        <div class="text-zinc-400 text-sm">
+            <div class="loading-spinner loading-spinner-sm" style="display:inline-block;vertical-align:middle;margin-right:0.375rem"></div>
+            Loading commands...
+        </div>
+    }
+    else
+    {
+        <div style="display:flex;flex-direction:column;gap:0.5rem;max-width:36rem">
+            @foreach (var cmd in ChatCommandService.Commands)
+            {
+                var local = cmd;
+                <div class="chat-cmd-row">
+                    <div class="chat-cmd-text-row">
+                        <input type="text" value="@local.CommandText" class="chat-cmd-input"
+                               @onchange="@(e => OnCommandTextChanged(local, GetString(e.Value)))" />
+                    </div>
+                    <div class="chat-cmd-controls">
+                        <label class="chat-cmd-toggle" title="Auto-send (press Enter after typing)">
+                            <input type="checkbox" checked="@local.AutoSend"
+                                   @onchange="@(e => OnAutoSendChanged(local, GetBool(e.Value)))" />
+                            <span class="text-xs text-zinc-400">Auto-send</span>
+                        </label>
+                        <button class="chat-cmd-remove" @onclick="() => OnRemove(local)">Remove</button>
+                        <select value="@(local.HotkeyBinding ?? "Not Set")" class="chat-cmd-hotkey"
+                                @onchange="@(e => OnHotkeyChanged(local, GetString(e.Value)))">
+                            @foreach (var key in ChatCommandService.AvailableHotkeys)
+                            {
+                                <option value="@key">@key</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+            }
+        </div>
+
+        <button class="stash-btn stash-btn-secondary" style="margin-top:0.75rem" @onclick="OnAdd">+ Add Command</button>
+    }
+</div>
+
+@code {
+    private bool _loading = true;
+    private bool _disposed;
+
+    private static string GetString(object? value) => value?.ToString() ?? "";
+    private static bool GetBool(object? value) => value is true;
+
+    protected override Task OnInitializedAsync()
+    {
+        _ = LoadCommandsAsync();
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadCommandsAsync()
+    {
+        try
+        {
+            await ChatCommandService.LoadAsync();
+        }
+        catch
+        {
+            // Leave the page usable even if command storage fails to load.
+        }
+        finally
+        {
+            _loading = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task OnCommandTextChanged(ChatCommand cmd, string newText)
+    {
+        cmd.CommandText = newText;
+        await ChatCommandService.UpdateAsync(cmd);
+    }
+
+    private async Task OnAutoSendChanged(ChatCommand cmd, bool autoSend)
+    {
+        cmd.AutoSend = autoSend;
+        await ChatCommandService.UpdateAsync(cmd);
+    }
+
+    private async Task OnHotkeyChanged(ChatCommand cmd, string hotkey)
+    {
+        cmd.HotkeyBinding = hotkey == "Not Set" ? null : hotkey;
+        await ChatCommandService.UpdateAsync(cmd);
+        StateHasChanged();
+    }
+
+    private async Task OnRemove(ChatCommand cmd)
+    {
+        await ChatCommandService.RemoveAsync(cmd.Id);
+        StateHasChanged();
+    }
+
+    private async Task OnAdd()
+    {
+        var newCmd = new ChatCommand { CommandText = "/command" };
+        await ChatCommandService.AddAsync(newCmd);
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+    }
+}

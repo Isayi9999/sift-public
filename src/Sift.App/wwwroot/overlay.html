@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sift Overlay</title>
+    <link rel="stylesheet" href="_content/Sift.UI/css/app.css" />
+    <style>
+        html, body { background: #1a1a1f !important; margin: 0; padding: 0; overflow: hidden; }
+        #overlay-app { overflow: hidden; }
+    </style>
+</head>
+<body>
+    <div id="overlay-app"></div>
+
+    <script src="_framework/blazor.webview.js"></script>
+    <script>
+        function getContentHeight() {
+            var panel = document.querySelector('.price-check-panel');
+            return panel ? panel.scrollHeight : 0;
+        }
+    </script>
+</body>
+</html>

@@ -1,0 +1,128 @@
+@page "/trade-popup"
+@namespace Sift.UI.Pages
+@using Sift.Core.Interfaces
+@using Sift.Data
+@using Microsoft.EntityFrameworkCore
+
+@inject SiftDbContext DbContext
+@inject IHotkeyService HotkeyService
+
+<div class="max-w-lg space-y-8">
+    <h1 class="text-2xl font-bold text-zinc-100">Trade Popup</h1>
+
+    <div class="space-y-4">
+        <div>
+            <label class="block text-sm text-zinc-400 mb-1">Price Check Hotkey</label>
+            <select @bind="_selectedHotkey" @bind:after="OnHotkeyChanged"
+                    class="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-100
+                           focus:outline-none focus:border-amber-500 text-sm">
+                @foreach (var key in HotkeyService.AvailableKeys)
+                {
+                    <option value="@key">@key</option>
+                }
+            </select>
+        </div>
+
+        <div>
+            <label class="block text-sm text-zinc-400 mb-1">Open Settings Hotkey</label>
+            <select @bind="_selectedSettingsHotkey" @bind:after="OnSettingsHotkeyChanged"
+                    class="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-100
+                           focus:outline-none focus:border-amber-500 text-sm">
+                @foreach (var key in HotkeyService.AvailableKeys)
+                {
+                    <option value="@key">@key</option>
+                }
+            </select>
+        </div>
+
+        <div>
+            <label class="block text-sm text-zinc-400 mb-1">
+                Stat Threshold: <span class="text-zinc-100 font-medium">@_statThreshold%</span>
+            </label>
+            <p class="text-xs text-zinc-500 mb-2">
+                Filter values are set to this percentage of the item's actual stats. Lower values return more results.
+            </p>
+            <input type="range" min="50" max="100" step="5"
+                   @bind="_statThreshold" @bind:after="OnThresholdChanged"
+                   class="settings-range" />
+            <div class="flex justify-between text-xs text-zinc-500">
+                <span>50%</span>
+                <span>100%</span>
+            </div>
+        </div>
+
+        <div>
+            <label class="flex items-center gap-2 cursor-pointer" title="Only show instant buyout listings (filters out in-person trade listings)">
+                <input type="checkbox" @bind="_instantBuyout" @bind:after="OnInstantBuyoutChanged"
+                       class="rounded bg-zinc-700 border-zinc-600 text-amber-500 focus:ring-amber-500" />
+                <span class="text-sm text-zinc-300">Instant Buyout Only</span>
+            </label>
+        </div>
+    </div>
+</div>
+
+@code {
+    private int _statThreshold = 90;
+    private bool _instantBuyout = true;
+    private string _selectedHotkey = "F2";
+    private string _selectedSettingsHotkey = "F12";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var threshold = await DbContext.Settings
+            .FirstOrDefaultAsync(s => s.Key == "StatThreshold");
+        if (threshold is not null && int.TryParse(threshold.Value, out var val))
+            _statThreshold = val;
+
+        var ib = await DbContext.Settings
+            .FirstOrDefaultAsync(s => s.Key == "InstantBuyout");
+        if (ib is not null)
+            _instantBuyout = ib.Value != "false";
+
+        _selectedHotkey = HotkeyService.PriceCheckHotkey;
+        _selectedSettingsHotkey = HotkeyService.SettingsHotkey;
+    }
+
+    private async Task OnHotkeyChanged()
+    {
+        HotkeyService.SetPriceCheckHotkey(_selectedHotkey);
+        await SaveSettingAsync("PriceCheckHotkey", _selectedHotkey);
+    }
+
+    private async Task OnSettingsHotkeyChanged()
+    {
+        HotkeyService.SetSettingsHotkey(_selectedSettingsHotkey);
+        await SaveSettingAsync("SettingsHotkey", _selectedSettingsHotkey);
+    }
+
+    private async Task OnThresholdChanged()
+    {
+        await SaveSettingAsync("StatThreshold", _statThreshold.ToString());
+    }
+
+    private async Task OnInstantBuyoutChanged()
+    {
+        await SaveSettingAsync("InstantBuyout", _instantBuyout ? "true" : "false");
+    }
+
+    private async Task SaveSettingAsync(string key, string value)
+    {
+        var existing = await DbContext.Settings
+            .FirstOrDefaultAsync(s => s.Key == key);
+
+        if (existing is not null)
+        {
+            existing.Value = value;
+        }
+        else
+        {
+            DbContext.Settings.Add(new Sift.Data.Entities.SettingEntity
+            {
+                Key = key,
+                Value = value
+            });
+        }
+
+        await DbContext.SaveChangesAsync();
+    }
+}

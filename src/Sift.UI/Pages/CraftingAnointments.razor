@@ -1,0 +1,308 @@
+@page "/crafting/anointments"
+@namespace Sift.UI.Pages
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+@implements IDisposable
+
+@inject ICraftingDataService CraftingData
+@inject IPricingCacheRepository PricingCache
+@inject ICurrencyDisplayService CurrencyDisplay
+@inject SiftDbContext DbContext
+
+<div class="craft-page">
+    <h1 class="text-2xl font-bold text-zinc-100 mb-1">Anointment Checker</h1>
+
+    @if (_loading)
+    {
+        <div class="craft-section">
+            <div style="display:flex;align-items:center;gap:0.5rem">
+                <div class="loading-spinner loading-spinner-sm"></div>
+                <span class="text-sm text-zinc-400">Loading anointments...</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        @if (!string.IsNullOrWhiteSpace(_error))
+        {
+            <div class="craft-warning-banner">@_error</div>
+        }
+        else if (!CraftingData.HasMarketPrices)
+        {
+            <div class="craft-warning-banner">
+                Prices are estimated - poe.ninja data not loaded.
+                @if (string.IsNullOrEmpty(_league))
+                {
+                    <span>Select a league on the Settings page first.</span>
+                }
+                else
+                {
+                    <button class="craft-warning-retry" @onclick="RetryMarketPrices">Retry</button>
+                }
+            </div>
+        }
+
+        <div class="craft-section craft-anoint-section">
+            <div class="craft-section-header craft-anoint-header">
+                <span>Liquid Emotion Anointments</span>
+                <span class="craft-anoint-meta">@CraftingData.GetAnointments().Count.ToString("N0") notables - 0.5</span>
+            </div>
+            <div class="craft-anoint-toolbar">
+                <input class="craft-anoint-search"
+                       placeholder="Search notable, stat, emotion..."
+                       @bind="_anointmentSearch"
+                       @bind:event="oninput" />
+                <select class="craft-select craft-anoint-sort" @bind="_anointmentSort">
+                    <option value="cost">Cheapest first</option>
+                    <option value="cost-desc">Most expensive</option>
+                    <option value="name">Name</option>
+                </select>
+                <button type="button"
+                        class="stash-btn stash-btn-secondary craft-anoint-clear"
+                        disabled="@(!HasActiveAnointmentFilters)"
+                        @onclick="ClearAnointmentFilters">
+                    Clear
+                </button>
+                <span class="craft-anoint-count">@FilteredAnointments.Count.ToString("N0") shown</span>
+            </div>
+
+            @if (FilteredAnointments.Count == 0)
+            {
+                <div class="craft-anoint-empty">No matching anointments.</div>
+            }
+            else
+            {
+                <div class="craft-anoint-table">
+                    <div class="craft-anoint-row craft-anoint-head">
+                        <span>Notable</span>
+                        <span>Stats</span>
+                        <span>Emotions</span>
+                        <span>Cost</span>
+                    </div>
+                    @foreach (var anoint in FilteredAnointments)
+                    {
+                        var cost = GetAnointmentCostChaos(anoint);
+                        <div class="craft-anoint-row">
+                            <div class="craft-anoint-name">@anoint.Name</div>
+                            <div class="craft-anoint-stats">
+                                @foreach (var stat in anoint.Stats)
+                                {
+                                    <span>@stat</span>
+                                }
+                            </div>
+                            <div class="craft-anoint-emotions" title="@GetAnointmentCostTitle(anoint)">
+                                @foreach (var emotion in anoint.Emotions)
+                                {
+                                    <span class="craft-anoint-emotion" title="@emotion.ItemName">@DisplayEmotion(emotion)</span>
+                                }
+                            </div>
+                            <div class="craft-anoint-cost" title="@GetAnointmentCostTitle(anoint)">
+                                ~@DisplayCost(cost)
+                                @if (CurrencyIcon(PrimaryCurrency) is { } icon)
+                                {
+                                    <img src="@icon" class="craft-currency-icon" alt="@PrimaryAlt" />
+                                }
+                                else
+                                {
+                                    <span class="text-zinc-500 text-xs">@PrimaryAlt</span>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private bool _loading;
+    private bool _disposed;
+    private string _league = "";
+    private string? _error;
+    private string _anointmentSearch = "";
+    private string _anointmentSort = "cost";
+
+    private IReadOnlyList<AnointmentDefinition> FilteredAnointments => GetFilteredAnointments();
+    private bool HasActiveAnointmentFilters =>
+        !string.IsNullOrWhiteSpace(_anointmentSearch) ||
+        !string.Equals(_anointmentSort, "cost", StringComparison.Ordinal);
+
+    protected override async Task OnInitializedAsync()
+    {
+        CurrencyDisplay.OnChanged += OnCurrencyChanged;
+        var setting = await DbContext.Settings.FirstOrDefaultAsync(s => s.Key == "SelectedLeague");
+        if (setting is not null)
+            _league = setting.Value;
+
+        await InitializeAsync();
+    }
+
+    private async Task InitializeAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            if (!CraftingData.IsInitialized)
+                await CraftingData.InitializeAsync();
+
+            if (!string.IsNullOrEmpty(_league))
+                await CraftingData.UpdateMarketPricesAsync(_league);
+
+            CurrencyDisplay.UpdateDivinePrice(CraftingData.GetMarketPrice("Divine Orb"));
+            await LoadCurrencyIconsAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to load anointments: {ex.Message}";
+        }
+        finally
+        {
+            _loading = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task RetryMarketPrices()
+    {
+        if (string.IsNullOrEmpty(_league)) return;
+
+        try
+        {
+            await CraftingData.UpdateMarketPricesAsync(_league);
+            CurrencyDisplay.UpdateDivinePrice(CraftingData.GetMarketPrice("Divine Orb"));
+            await LoadCurrencyIconsAsync();
+        }
+        catch
+        {
+        }
+    }
+
+    private List<AnointmentDefinition> GetFilteredAnointments()
+    {
+        IEnumerable<AnointmentDefinition> results = CraftingData.GetAnointments();
+        var terms = _anointmentSearch.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (terms.Length > 0)
+            results = results.Where(a => terms.All(term => MatchesAnointment(a, term)));
+
+        return _anointmentSort switch
+        {
+            "name" => results.OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList(),
+            "cost-desc" => results
+                .OrderByDescending(GetAnointmentCostChaos)
+                .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            _ => results
+                .OrderBy(GetAnointmentCostChaos)
+                .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+        };
+    }
+
+    private void ClearAnointmentFilters()
+    {
+        _anointmentSearch = "";
+        _anointmentSort = "cost";
+    }
+
+    private static bool MatchesAnointment(AnointmentDefinition anointment, string term) =>
+        anointment.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+        || anointment.Stats.Any(s => s.Contains(term, StringComparison.OrdinalIgnoreCase))
+        || anointment.Emotions.Any(e =>
+            e.Name.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || e.ItemName.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+    private static string DisplayEmotion(AnointmentEmotion emotion)
+    {
+        if (emotion.ItemName.StartsWith("Diluted Liquid ", StringComparison.OrdinalIgnoreCase))
+            return $"Diluted {emotion.Name}";
+        if (emotion.ItemName.StartsWith("Concentrated Liquid ", StringComparison.OrdinalIgnoreCase))
+            return $"Concentrated {emotion.Name}";
+        return emotion.Name;
+    }
+
+    private decimal GetAnointmentCostChaos(AnointmentDefinition anointment) =>
+        anointment.Emotions.Sum(e => CraftingData.GetMarketPrice(e.ItemName));
+
+    private string GetAnointmentCostTitle(AnointmentDefinition anointment)
+    {
+        var parts = anointment.Emotions.Select(e =>
+        {
+            var price = CraftingData.GetMarketPrice(e.ItemName);
+            return $"{e.ItemName} {FormatCost(price)}c";
+        });
+        return $"{string.Join(" + ", parts)} = {FormatCost(GetAnointmentCostChaos(anointment))}c";
+    }
+
+    private static string FormatCost(decimal cost)
+    {
+        if (cost >= decimal.MaxValue / 2) return "---";
+        if (cost >= 1_000_000) return $"{cost / 1_000_000:F1}M";
+        if (cost >= 1000) return $"{cost / 1000:F1}k";
+        if (cost >= 1) return $"{cost:F0}";
+        if (cost >= 0.01m) return $"{cost:F2}";
+        return cost > 0 ? "<0.01" : "0";
+    }
+
+    private string DisplayCost(decimal chaosCost) => CurrencyDisplay.DisplayCost(chaosCost);
+    private string PrimaryCurrency => CurrencyDisplay.PrimaryCurrency;
+    private string PrimaryAlt => CurrencyDisplay.PrimaryAlt;
+    private string? CurrencyIcon(string currencyName) => CurrencyDisplay.CurrencyIcon(currencyName);
+
+    private static string ResolveIcon(string url)
+    {
+        if (url.StartsWith('/'))
+            return $"https://web.poecdn.com{url}";
+        return url;
+    }
+
+    private async Task LoadCurrencyIconsAsync()
+    {
+        if (string.IsNullOrEmpty(_league)) return;
+        try
+        {
+            var icons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var categories = new[]
+            {
+                PricingCategory.Currency,
+                PricingCategory.LiquidEmotions,
+            };
+
+            foreach (var category in categories)
+            {
+                var entries = await PricingCache.GetEntriesAsync(_league, category);
+                foreach (var e in entries)
+                {
+                    if (!string.IsNullOrEmpty(e.Icon))
+                        icons.TryAdd(e.Name, ResolveIcon(e.Icon));
+
+                    if (e.Name.Equals("Divine Orb", StringComparison.OrdinalIgnoreCase) && e.ChaosValue > 0)
+                        CurrencyDisplay.UpdateDivinePrice((decimal)e.ChaosValue);
+                }
+            }
+
+            if (icons.Count > 0)
+                CurrencyDisplay.UpdateCurrencyIcons(icons);
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnCurrencyChanged()
+    {
+        if (!_disposed)
+            InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        CurrencyDisplay.OnChanged -= OnCurrencyChanged;
+    }
+}

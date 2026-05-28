@@ -1,0 +1,749 @@
+@page "/skill-tree"
+@implements IAsyncDisposable
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@inject IJSRuntime JS
+@inject ICharacterApiClient CharacterApi
+@inject IOAuthService OAuth
+
+<PageTitle>Skill Tree</PageTitle>
+
+<div class="skill-tree-page">
+    <header class="skill-tree-header">
+        <div>
+            <h1 class="skill-tree-title">Skill Tree</h1>
+            <div class="skill-tree-meta">
+                <span>PoE2 0.5.0</span>
+                <span>@_nodeCount.ToString("N0") nodes</span>
+                <span>@_notableCount.ToString("N0") notables</span>
+                <span>@_selectedCount selected</span>
+            </div>
+        </div>
+        <div class="skill-tree-actions">
+            <button type="button" class="stash-btn stash-btn-secondary" disabled="@(_treeLoading || _treeLoaded)" @onclick="LoadTreeAsync">
+                @(_treeLoading ? "Loading" : "Load Tree")
+            </button>
+            <button type="button" class="stash-btn stash-btn-secondary" disabled="@(!_treeLoaded)" @onclick="FitToTree">Fit</button>
+            <button type="button" class="stash-btn stash-btn-secondary" disabled="@(!_treeLoaded)" @onclick="ResetZoom">Reset</button>
+            <button type="button" class="stash-btn stash-btn-secondary" disabled="@(!_treeLoaded || _selectedCount == 0)" @onclick="ClearSelection">Clear Selection</button>
+        </div>
+    </header>
+
+    <section class="skill-tree-toolbar">
+        <input class="skill-tree-search"
+               value="@_search"
+               placeholder="Search nodes or stats..."
+               disabled="@(!_treeLoaded)"
+               @oninput="OnSearchInput" />
+
+        <select class="skill-tree-select" value="@_focus" disabled="@(!_treeLoaded)" @onchange="OnFocusChanged">
+            <option value="">All starts</option>
+            <option value="WITCH">Witch / Sorceress</option>
+            <option value="RANGER">Ranger / Huntress</option>
+            <option value="DUELIST">Duelist / Mercenary</option>
+            <option value="MARAUDER">Marauder / Warrior</option>
+            <option value="TEMPLAR">Templar / Druid</option>
+            <option value="SIX">Monk / Shadow</option>
+        </select>
+
+        <label class="skill-tree-toggle">
+            <input type="checkbox" checked="@_showSmallNodes" disabled="@(!_treeLoaded)" @onchange="OnShowSmallChanged" />
+            <span>Small</span>
+        </label>
+        <label class="skill-tree-toggle">
+            <input type="checkbox" checked="@_showAscendancies" disabled="@(!_treeLoaded)" @onchange="OnShowAscendanciesChanged" />
+            <span>Ascendancy</span>
+        </label>
+        <label class="skill-tree-toggle">
+            <input type="checkbox" checked="@_showMasteries" disabled="@(!_treeLoaded)" @onchange="OnShowMasteriesChanged" />
+            <span>Mastery</span>
+        </label>
+        <label class="skill-tree-toggle">
+            <input type="checkbox" checked="@_showJewelSockets" disabled="@(!_treeLoaded)" @onchange="OnShowJewelSocketsChanged" />
+            <span>Jewel</span>
+        </label>
+        <label class="skill-tree-toggle">
+            <input type="checkbox" checked="@_anointableOnly" disabled="@(!_treeLoaded)" @onchange="OnAnointableOnlyChanged" />
+            <span>Anointable</span>
+        </label>
+    </section>
+
+    <section class="skill-tree-workspace">
+        <aside class="skill-tree-character-panel">
+            <div class="skill-tree-character-head">
+                <div>
+                    <div class="skill-tree-panel-kicker">Character</div>
+                    <h2>Equipment</h2>
+                </div>
+                <button type="button"
+                        class="stash-btn stash-btn-secondary"
+                        disabled="@(!OAuth.IsAuthorizedForCharacters || _loadingCharacters || _loadingEquipment)"
+                        @onclick="RefreshCharactersAsync">
+                    @(_loadingCharacters ? "Loading" : (_characters.Count == 0 ? "Load" : "Refresh"))
+                </button>
+            </div>
+
+            @if (!OAuth.IsAuthorizedForCharacters)
+            {
+                <div class="skill-tree-character-empty">
+                    Reconnect character access on Authorization to load equipped gear.
+                </div>
+            }
+            else
+            {
+                <div class="skill-tree-character-controls">
+                    <select class="skill-tree-select"
+                            value="@_selectedCharacter"
+                            disabled="@(_loadingCharacters || _loadingEquipment)"
+                            @onchange="OnCharacterChanged">
+                        <option value="">Select character...</option>
+                        @foreach (var character in _characters)
+                        {
+                            <option value="@character.Name">@character.Name - Lv @character.Level @character.Class</option>
+                        }
+                    </select>
+                    <button type="button"
+                            class="stash-btn stash-btn-secondary"
+                            disabled="@(string.IsNullOrWhiteSpace(_selectedCharacter) || _loadingEquipment)"
+                            @onclick="LoadSelectedCharacterAsync">
+                        @(_loadingEquipment ? "Loading" : "Load")
+                    </button>
+                </div>
+
+                @if (!string.IsNullOrWhiteSpace(_characterError))
+                {
+                    <div class="skill-tree-character-error">@_characterError</div>
+                }
+
+                @if (_loadedCharacter is not null)
+                {
+                    <div class="skill-tree-character-summary">
+                        <div>
+                            <strong>@_loadedCharacter.Name</strong>
+                            <span>@_loadedCharacter.Class - Lv @_loadedCharacter.Level</span>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(_loadedCharacter.League))
+                        {
+                            <small>@_loadedCharacter.League</small>
+                        }
+                    </div>
+                }
+
+                @if (_loadingEquipment)
+                {
+                    <div class="skill-tree-character-empty">Loading equipment...</div>
+                }
+                else if (_loadedCharacter is not null && EquippedItems.Count == 0)
+                {
+                    <div class="skill-tree-character-empty">No equipped items returned for this character.</div>
+                }
+                else if (_characters.Count == 0)
+                {
+                    <div class="skill-tree-character-empty">Load characters when you want to inspect equipped gear.</div>
+                }
+                else if (string.IsNullOrWhiteSpace(_selectedCharacter))
+                {
+                    <div class="skill-tree-character-empty">Select a character to load equipped gear.</div>
+                }
+                else if (EquippedItems.Count > 0)
+                {
+                    <div class="skill-tree-equipment-list">
+                        @foreach (var item in DisplayEquippedItems())
+                        {
+                            <article class="skill-tree-equipment-item @RarityClass(item)" @key="item.Id">
+                                <div class="skill-tree-equipment-slot">@DisplaySlot(item.InventoryId)</div>
+                                <div class="skill-tree-equipment-row">
+                                    <div class="skill-tree-equipment-icon" style="@IconStyle(item)">
+                                        @if (!string.IsNullOrWhiteSpace(item.Icon))
+                                        {
+                                            <img src="@item.Icon" alt="" loading="lazy" />
+                                        }
+                                    </div>
+                                    <div class="skill-tree-equipment-copy">
+                                        <div class="skill-tree-equipment-name">@DisplayItemName(item)</div>
+                                        @if (ShowTypeLine(item))
+                                        {
+                                            <div class="skill-tree-equipment-type">@item.TypeLine</div>
+                                        }
+                                        <div class="skill-tree-equipment-meta">
+                                            @if (item.ItemLevel > 0)
+                                            {
+                                                <span>ilvl @item.ItemLevel</span>
+                                            }
+                                            @if (item.Corrupted)
+                                            {
+                                                <span>Corrupted</span>
+                                            }
+                                            @if (item.Sockets.Count > 0)
+                                            {
+                                                <span>@item.Sockets.Count sockets</span>
+                                            }
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="skill-tree-item-tooltip">
+                                    <div class="skill-tree-item-tooltip-name">@DisplayItemName(item)</div>
+                                    @if (ShowTypeLine(item))
+                                    {
+                                        <div class="skill-tree-item-tooltip-type">@item.TypeLine</div>
+                                    }
+                                    @if (item.Properties.Count > 0)
+                                    {
+                                        <div class="skill-tree-item-tooltip-section">Properties</div>
+                                        @foreach (var property in item.Properties)
+                                        {
+                                            <div class="skill-tree-item-property">@DisplayProperty(property)</div>
+                                        }
+                                    }
+                                    @if (item.Requirements.Count > 0)
+                                    {
+                                        <div class="skill-tree-item-tooltip-section">Requirements</div>
+                                        @foreach (var property in item.Requirements)
+                                        {
+                                            <div class="skill-tree-item-property">@DisplayProperty(property)</div>
+                                        }
+                                    }
+                                    @foreach (var section in ModSections(item))
+                                    {
+                                        <div class="skill-tree-item-tooltip-section">@(section.Label)</div>
+                                        @foreach (var mod in section.Mods)
+                                        {
+                                            <div class="skill-tree-item-mod">@mod</div>
+                                        }
+                                    }
+                                    @if (item.SocketedItems.Count > 0)
+                                    {
+                                        <div class="skill-tree-item-tooltip-section">Socketed</div>
+                                        @foreach (var socketed in item.SocketedItems)
+                                        {
+                                            <div class="skill-tree-item-mod">@DisplayItemName(socketed)</div>
+                                        }
+                                    }
+                                </div>
+                            </article>
+                        }
+                    </div>
+                }
+            }
+        </aside>
+
+        <section class="skill-tree-stage" @ref="_stage">
+            @if (!string.IsNullOrWhiteSpace(_loadError))
+            {
+                <div class="skill-tree-error">@_loadError</div>
+            }
+            <canvas class="skill-tree-canvas" @ref="_canvas"></canvas>
+            @if (!_treeLoaded && !_treeLoading)
+            {
+                <div class="skill-tree-load-state">
+                    <div>
+                        <strong>Tree not loaded</strong>
+                        <span>Load the full passive tree when you need it.</span>
+                    </div>
+                    <button type="button" class="stash-btn stash-btn-secondary" @onclick="LoadTreeAsync">Load Tree</button>
+                </div>
+            }
+            else if (_treeLoading)
+            {
+                <div class="skill-tree-load-state">
+                    <div>
+                        <strong>Loading tree</strong>
+                        <span>Preparing passive nodes and art assets.</span>
+                    </div>
+                </div>
+            }
+
+            @if (_tooltip is { Visible: true })
+            {
+                <div class="skill-tree-tooltip"
+                     style="@($"left:{_tooltip.X}px; top:{_tooltip.Y}px")">
+                    <div class="skill-tree-tooltip-head">
+                        <span class="skill-tree-tooltip-kind">@_tooltip.Type</span>
+                        @if (_tooltip.IsSelected)
+                        {
+                            <span class="skill-tree-tooltip-selected">Selected</span>
+                        }
+                    </div>
+                    <div class="skill-tree-tooltip-name">@_tooltip.Name</div>
+                    @if (_tooltip.Stats.Count > 0)
+                    {
+                        <ul class="skill-tree-tooltip-list">
+                            @foreach (var stat in _tooltip.Stats)
+                            {
+                                <li>@stat</li>
+                            }
+                        </ul>
+                    }
+                    @if (_tooltip.Choices.Count > 0)
+                    {
+                        <div class="skill-tree-tooltip-section">Options</div>
+                        @foreach (var choice in _tooltip.Choices)
+                        {
+                            <div class="skill-tree-tooltip-choice">
+                                <span>@choice.Name</span>
+                                @foreach (var stat in choice.Stats)
+                                {
+                                    <small>@stat</small>
+                                }
+                            </div>
+                        }
+                    }
+                    @if (_tooltip.Recipe.Count > 0)
+                    {
+                        <div class="skill-tree-tooltip-section">Anoint</div>
+                        <div class="skill-tree-tooltip-recipe">
+                            @foreach (var item in _tooltip.Recipe)
+                            {
+                                <span>@item</span>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+    </section>
+</div>
+
+@code {
+    private const string DataUrl = "./_content/Sift.UI/skilltree/poe2-skilltree-0.5.0.json";
+    private const string ModuleUrl = "./_content/Sift.UI/skilltree/skillTreeViewer.js";
+    private const string SkillAtlasUrl = "./_content/Sift.UI/skilltree/skills.webp";
+    private const string SkillAtlasMetaUrl = "./_content/Sift.UI/skilltree/skills.json";
+    private const string LineAtlasUrl = "./_content/Sift.UI/skilltree/line.webp";
+    private const string LineAtlasMetaUrl = "./_content/Sift.UI/skilltree/line.json";
+    private const string FrameAtlasUrl = "./_content/Sift.UI/skilltree/frame.webp";
+    private const string FrameAtlasMetaUrl = "./_content/Sift.UI/skilltree/frame.json";
+    private const string BackgroundTextureUrl = "./_content/Sift.UI/skilltree/background.webp";
+
+    private ElementReference _canvas;
+    private ElementReference _stage;
+    private DotNetObjectReference<SkillTree>? _selfReference;
+    private IJSObjectReference? _module;
+    private IJSObjectReference? _viewer;
+    private string _search = "";
+    private string _focus = "";
+    private string? _loadError;
+    private int _nodeCount;
+    private int _notableCount;
+    private int _selectedCount;
+    private bool _showSmallNodes = true;
+    private bool _showAscendancies = true;
+    private bool _showMasteries = true;
+    private bool _showJewelSockets = true;
+    private bool _anointableOnly;
+    private bool _treeLoading;
+    private bool _treeLoaded;
+    private SkillTreeTooltipModel? _tooltip;
+    private IReadOnlyList<CharacterSummary> _characters = [];
+    private CharacterDetail? _loadedCharacter;
+    private string _selectedCharacter = "";
+    private string? _characterError;
+    private bool _loadingCharacters;
+    private bool _loadingEquipment;
+
+    private IReadOnlyList<CharacterItem> EquippedItems => _loadedCharacter?.Equipment ?? [];
+
+    private async Task LoadTreeAsync()
+    {
+        if (_treeLoading || _treeLoaded)
+            return;
+
+        _treeLoading = true;
+        _loadError = null;
+        StateHasChanged();
+
+        try
+        {
+            await Task.Yield();
+            _selfReference = DotNetObjectReference.Create(this);
+            _module = await JS.InvokeAsync<IJSObjectReference>("import", ModuleUrl);
+            if (_module is null)
+                return;
+
+            _viewer = await _module.InvokeAsync<IJSObjectReference>(
+                "createSkillTreeViewer",
+                _canvas,
+                _stage,
+                _selfReference,
+                new
+                {
+                    dataUrl = DataUrl,
+                    skillAtlasUrl = SkillAtlasUrl,
+                    skillAtlasMetaUrl = SkillAtlasMetaUrl,
+                    lineAtlasUrl = LineAtlasUrl,
+                    lineAtlasMetaUrl = LineAtlasMetaUrl,
+                    frameAtlasUrl = FrameAtlasUrl,
+                    frameAtlasMetaUrl = FrameAtlasMetaUrl,
+                    backgroundTextureUrl = BackgroundTextureUrl,
+                    classBackgrounds = new[]
+                    {
+                        new { start = "MARAUDER", className = "Warrior", imageUrl = "./_content/Sift.UI/skilltree/background-warrior.webp", offsetX = 350, offsetY = -574 },
+                        new { start = "WITCH", className = "Sorceress", imageUrl = "./_content/Sift.UI/skilltree/background-sorceress.webp", offsetX = 0, offsetY = 0 },
+                        new { start = "RANGER", className = "Huntress", imageUrl = "./_content/Sift.UI/skilltree/background-huntress.webp", offsetX = -536, offsetY = -282 },
+                        new { start = "DUELIST", className = "Mercenary", imageUrl = "./_content/Sift.UI/skilltree/background-mercenary.webp", offsetX = 0, offsetY = -699 },
+                        new { start = "SIX", className = "Monk", imageUrl = "./_content/Sift.UI/skilltree/background-monk.webp", offsetX = 0, offsetY = -291 },
+                        new { start = "TEMPLAR", className = "Druid", imageUrl = "./_content/Sift.UI/skilltree/background-druid.webp", offsetX = 717, offsetY = 182 },
+                    },
+                    storageKey = "sift.skillTree.selection.0.5.0",
+                });
+
+            _treeLoaded = true;
+            await ApplyFilters();
+        }
+        catch (Exception ex)
+        {
+            _loadError = $"Failed to load skill tree: {ex.Message}";
+        }
+        finally
+        {
+            _treeLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task OnSearchInput(ChangeEventArgs e)
+    {
+        _search = e.Value?.ToString() ?? "";
+        if (_viewer is not null)
+            await _viewer.InvokeVoidAsync("setSearch", _search);
+    }
+
+    private async Task OnFocusChanged(ChangeEventArgs e)
+    {
+        _focus = e.Value?.ToString() ?? "";
+        if (_viewer is not null)
+            await _viewer.InvokeVoidAsync("focusStart", _focus);
+    }
+
+    private async Task OnShowSmallChanged(ChangeEventArgs e)
+    {
+        _showSmallNodes = e.Value as bool? ?? false;
+        await ApplyFilters();
+    }
+
+    private async Task OnShowAscendanciesChanged(ChangeEventArgs e)
+    {
+        _showAscendancies = e.Value as bool? ?? false;
+        await ApplyFilters();
+    }
+
+    private async Task OnShowMasteriesChanged(ChangeEventArgs e)
+    {
+        _showMasteries = e.Value as bool? ?? false;
+        await ApplyFilters();
+    }
+
+    private async Task OnShowJewelSocketsChanged(ChangeEventArgs e)
+    {
+        _showJewelSockets = e.Value as bool? ?? false;
+        await ApplyFilters();
+    }
+
+    private async Task OnAnointableOnlyChanged(ChangeEventArgs e)
+    {
+        _anointableOnly = e.Value as bool? ?? false;
+        await ApplyFilters();
+    }
+
+    private async Task ApplyFilters()
+    {
+        if (_viewer is null)
+            return;
+
+        await _viewer.InvokeVoidAsync("setFilters", new
+        {
+            showSmallNodes = _showSmallNodes,
+            showAscendancies = _showAscendancies,
+            showMasteries = _showMasteries,
+            showJewelSockets = _showJewelSockets,
+            anointableOnly = _anointableOnly,
+        });
+    }
+
+    private async Task FitToTree()
+    {
+        if (_viewer is not null)
+            await _viewer.InvokeVoidAsync("fitToTree");
+    }
+
+    private async Task ResetZoom()
+    {
+        if (_viewer is not null)
+            await _viewer.InvokeVoidAsync("resetZoom");
+    }
+
+    private async Task ClearSelection()
+    {
+        if (_viewer is not null)
+            await _viewer.InvokeVoidAsync("clearSelection");
+    }
+
+    [JSInvokable]
+    public Task OnSkillTreeReady(SkillTreeSummaryModel summary)
+    {
+        _nodeCount = summary.NodeCount;
+        _notableCount = summary.NotableCount;
+        _selectedCount = summary.SelectedCount;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnSkillTreeSelectionChanged(int selectedCount)
+    {
+        _selectedCount = selectedCount;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    [JSInvokable]
+    public Task OnSkillTreeTooltip(SkillTreeTooltipModel? tooltip)
+    {
+        _tooltip = tooltip is { Visible: true } ? tooltip : null;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private async Task RefreshCharactersAsync()
+    {
+        if (!OAuth.IsAuthorizedForCharacters)
+            return;
+
+        _loadingCharacters = true;
+        _characterError = null;
+
+        try
+        {
+            var characters = await CharacterApi.GetCharactersAsync();
+            _characters = characters
+                .OrderByDescending(c => c.Level)
+                .ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (string.IsNullOrWhiteSpace(_selectedCharacter))
+                _selectedCharacter = _loadedCharacter?.Name ?? _characters.FirstOrDefault()?.Name ?? "";
+        }
+        catch (Exception ex)
+        {
+            _characterError = $"Failed to load characters: {ex.Message}";
+        }
+        finally
+        {
+            _loadingCharacters = false;
+        }
+    }
+
+    private Task OnCharacterChanged(ChangeEventArgs e)
+    {
+        _selectedCharacter = e.Value?.ToString() ?? "";
+        _characterError = null;
+        if (_loadedCharacter is not null &&
+            !string.Equals(_loadedCharacter.Name, _selectedCharacter, StringComparison.OrdinalIgnoreCase))
+        {
+            _loadedCharacter = null;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task LoadSelectedCharacterAsync()
+    {
+        return string.IsNullOrWhiteSpace(_selectedCharacter)
+            ? Task.CompletedTask
+            : LoadCharacterAsync(_selectedCharacter);
+    }
+
+    private async Task LoadCharacterAsync(string name)
+    {
+        _loadingEquipment = true;
+        _characterError = null;
+        _loadedCharacter = null;
+
+        try
+        {
+            _loadedCharacter = await CharacterApi.GetCharacterAsync(name);
+        }
+        catch (Exception ex)
+        {
+            _characterError = $"Failed to load equipment: {ex.Message}";
+        }
+        finally
+        {
+            _loadingEquipment = false;
+        }
+    }
+
+    private IEnumerable<CharacterItem> DisplayEquippedItems()
+    {
+        return EquippedItems
+            .OrderBy(EquipmentSortKey)
+            .ThenBy(item => item.InventoryId, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => DisplayItemName(item), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static int EquipmentSortKey(CharacterItem item)
+    {
+        var slot = item.InventoryId.ToLowerInvariant();
+        var order = new[]
+        {
+            "weapon",
+            "offhand",
+            "helm",
+            "helmet",
+            "body",
+            "armour",
+            "gloves",
+            "boots",
+            "amulet",
+            "ring",
+            "belt",
+            "flask",
+            "charm",
+            "talisman",
+            "jewel"
+        };
+
+        for (var i = 0; i < order.Length; i++)
+        {
+            if (slot.Contains(order[i], StringComparison.Ordinal))
+                return i;
+        }
+
+        return 1000;
+    }
+
+    private static string DisplaySlot(string inventoryId)
+    {
+        return inventoryId switch
+        {
+            "" => "Equipped",
+            "Helm" => "Helmet",
+            "BodyArmour" => "Body Armour",
+            "Offhand" => "Offhand",
+            "Weapon" => "Main Hand",
+            "Ring" => "Ring",
+            "Ring2" => "Ring",
+            _ => Humanize(inventoryId)
+        };
+    }
+
+    private static string Humanize(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+
+        var chars = new List<char>(value.Length + 4);
+        for (var i = 0; i < value.Length; i++)
+        {
+            var current = value[i];
+            if (i > 0 && char.IsUpper(current) && !char.IsWhiteSpace(value[i - 1]))
+                chars.Add(' ');
+
+            chars.Add(current);
+        }
+
+        return new string(chars.ToArray());
+    }
+
+    private static string DisplayItemName(CharacterItem item)
+    {
+        return string.IsNullOrWhiteSpace(item.Name) ? item.TypeLine : item.Name;
+    }
+
+    private static bool ShowTypeLine(CharacterItem item)
+    {
+        return !string.IsNullOrWhiteSpace(item.TypeLine) &&
+               !string.Equals(DisplayItemName(item), item.TypeLine, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string DisplayProperty(CharacterItemProperty property)
+    {
+        return string.IsNullOrWhiteSpace(property.Value)
+            ? property.Name
+            : $"{property.Name}: {property.Value}";
+    }
+
+    private static string IconStyle(CharacterItem item)
+    {
+        var width = Math.Clamp(item.W, 1, 2) * 34;
+        var height = Math.Clamp(item.H, 1, 4) * 34;
+        return $"width:{width}px;height:{height}px";
+    }
+
+    private static string RarityClass(CharacterItem item)
+    {
+        var rarity = string.IsNullOrWhiteSpace(item.Rarity) ? "normal" : item.Rarity;
+        var normalized = new string(rarity
+            .Where(char.IsLetterOrDigit)
+            .Select(char.ToLowerInvariant)
+            .ToArray());
+
+        return $"rarity-{normalized}";
+    }
+
+    private static IEnumerable<ModSection> ModSections(CharacterItem item)
+    {
+        if (item.EnchantMods.Count > 0)
+            yield return new ModSection("Enchant", item.EnchantMods);
+        if (item.ImplicitMods.Count > 0)
+            yield return new ModSection("Implicit", item.ImplicitMods);
+        if (item.RuneMods.Count > 0)
+            yield return new ModSection("Runes", item.RuneMods);
+        if (item.ExplicitMods.Count > 0)
+            yield return new ModSection("Explicit", item.ExplicitMods);
+        if (item.CraftedMods.Count > 0)
+            yield return new ModSection("Crafted", item.CraftedMods);
+        if (item.FracturedMods.Count > 0)
+            yield return new ModSection("Fractured", item.FracturedMods);
+        if (item.DesecratedMods.Count > 0)
+            yield return new ModSection("Desecrated", item.DesecratedMods);
+        if (item.UtilityMods.Count > 0)
+            yield return new ModSection("Utility", item.UtilityMods);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_viewer is not null)
+        {
+            try { await _viewer.InvokeVoidAsync("dispose"); }
+            catch { /* ignored during shutdown */ }
+        }
+
+        if (_module is not null)
+        {
+            try { await _module.DisposeAsync(); }
+            catch { /* ignored during shutdown */ }
+        }
+
+        _selfReference?.Dispose();
+    }
+
+    public sealed class SkillTreeSummaryModel
+    {
+        public int NodeCount { get; set; }
+        public int NotableCount { get; set; }
+        public int SelectedCount { get; set; }
+    }
+
+    public sealed class SkillTreeTooltipModel
+    {
+        public bool Visible { get; set; }
+        public double X { get; set; }
+        public double Y { get; set; }
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Type { get; set; } = "";
+        public bool IsSelected { get; set; }
+        public List<string> Stats { get; set; } = [];
+        public List<string> Recipe { get; set; } = [];
+        public List<SkillTreeChoiceModel> Choices { get; set; } = [];
+    }
+
+    public sealed class SkillTreeChoiceModel
+    {
+        public string Name { get; set; } = "";
+        public List<string> Stats { get; set; } = [];
+    }
+
+    private sealed record ModSection(string Label, IReadOnlyList<string> Mods);
+}

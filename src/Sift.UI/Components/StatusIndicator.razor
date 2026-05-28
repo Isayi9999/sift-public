@@ -1,0 +1,33 @@
+@namespace Sift.UI.Components
+
+<div class="flex items-center gap-2">
+    <span class="@DotClass w-2 h-2 rounded-full"></span>
+    <span class="text-sm text-zinc-400">@StatusText</span>
+</div>
+
+@code {
+    [Parameter] public ConnectionState State { get; set; }
+
+    private string DotClass => State switch
+    {
+        ConnectionState.Connected => "bg-green-500",
+        ConnectionState.Validating => "bg-yellow-500 animate-pulse",
+        ConnectionState.Disconnected => "bg-red-500",
+        _ => "bg-zinc-500"
+    };
+
+    private string StatusText => State switch
+    {
+        ConnectionState.Connected => "Connected",
+        ConnectionState.Validating => "Validating...",
+        ConnectionState.Disconnected => "Disconnected",
+        _ => "Unknown"
+    };
+
+    public enum ConnectionState
+    {
+        Disconnected,
+        Validating,
+        Connected
+    }
+}

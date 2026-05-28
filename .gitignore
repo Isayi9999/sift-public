@@ -1,0 +1,51 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+*.DotSettings.user
+
+## IDE
+.idea/
+.vs/
+*.swp
+
+## OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+## Tooling
+.claude/
+.claudebackup/
+.agents/
+.recovery/
+
+## Local agent/tooling output
+_bmad-output/
+_bmad/
+*.bak
+
+## Sift
+logs/
+publish/
+Releases/
+artifacts/
+
+## Local investigation artifacts
+branches_temp.json
+poe2_mods_temp.json
+craftofexile.png
+essencemods.png
+poe2-overlay-prompt*.md
+
+## Local planning drafts
+docs/stories/
+
+## Local XP model experiments
+tests/Sift.Core.Tests/ModCoefficientModelTests.cs
+
+## Docs site
+docs-site/node_modules/
+docs-site/.vitepress/cache/
+docs-site/.vitepress/dist/

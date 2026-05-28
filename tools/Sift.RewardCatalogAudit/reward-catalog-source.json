@@ -1,0 +1,1784 @@
+{
+    "schemaVersion":  1,
+    "snapshotName":  "PoE2 0.5 exhaustive campaign reward anchors",
+    "lastVerified":  "2026-05-26",
+    "sources":  [
+                    {
+                        "name":  "PoE2DB Quest and Act pages",
+                        "url":  "https://poe2db.tw/us/Quest",
+                        "notes":  "Permanent and quest reward cross-check."
+                    },
+                    {
+                        "name":  "PoE2DB Act 4 page",
+                        "url":  "https://poe2db.tw/us/Act_4",
+                        "notes":  "Act 4 and Interlude quest reward cross-check."
+                    },
+                    {
+                        "name":  "Mobalytics campaign checklist",
+                        "url":  "https://mobalytics.gg/poe-2/guides/0-5-campaign-checklist-stats-rewards-skillpoints-and-more",
+                        "notes":  "Optional campaign reward cross-check."
+                    },
+                    {
+                        "name":  "VULKK campaign league mechanic rewards",
+                        "url":  "https://vulkk.com/2026/05/18/path-of-exile-2-campaign-league-mechanic-rewards/",
+                        "notes":  "Zone league mechanic reward table cross-check."
+                    },
+                    {
+                        "name":  "Sift manual catalog promotion",
+                        "url":  "internal://sift/reward-catalog-audit/2026-05-26",
+                        "notes":  "Rows promoted from the reviewed in-app catalog so strict audits cover every leveling row; keep external source verification current when rewards change."
+                    }
+                ],
+    "expectedRewards":  [
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Clearfell",
+                                "objective":  "Kill Beira of the Rotten Pack",
+                                "reward":  "+10% to Cold Resistance",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Clearfell",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Transmutation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Clearfell",
+                                "objective":  "Loot the Mysterious Campsite",
+                                "reward":  "Uncut Skill Gem (Level 1)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  1,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Mud Burrow",
+                                "objective":  "Kill The Devourer",
+                                "reward":  "Uncut Skill Gem (Level 2)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  2,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Mud Burrow",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Augmentation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Mud Burrow",
+                                "objective":  "Report back after killing The Devourer",
+                                "reward":  "Uncut Support Gem (Level 1) and 100 Gold",
+                                "kind":  "SupportGem",
+                                "gemLevel":  1,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Grelwood",
+                                "objective":  "Kill The Brambleghast",
+                                "reward":  "Uncut Skill Gem (Level 2)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  2,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Grelwood",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Transmutation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Grelwood",
+                                "objective":  "Loot Aregane\u0027s Hut and slay Aregane",
+                                "reward":  "Uncut Support Gem (Level 1) and medium flasks",
+                                "kind":  "SupportGem",
+                                "gemLevel":  1,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Red Vale",
+                                "objective":  "Kill The Rust King",
+                                "reward":  "Uncut Skill Gem (Level 3)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  3,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Red Vale",
+                                "objective":  "Loot the refined weapon racks",
+                                "reward":  "Tier 2 martial weapons",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Red Vale",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Skill Gem (Level 2)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  2,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Grim Tangle",
+                                "objective":  "Kill The Rotten Druid",
+                                "reward":  "Uncut Support Gem (Level 1)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  1,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Grim Tangle",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Skill Gem (Level 3)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  3,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Cemetery of the Eternals",
+                                "objective":  "Kill Lachlann of Endless Lament",
+                                "reward":  "Uncut Skill Gem (Level 3)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  3,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Cemetery of the Eternals",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Regal Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Cemetery of the Eternals",
+                                "objective":  "Loot the grave beside Grieving Epitaph",
+                                "reward":  "Normal Iron Ring or Lazuli Ring",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Tomb of the Consort",
+                                "objective":  "Loot Haunted Treasure and slay the Eternal Knight",
+                                "reward":  "Uncut Support Gem (Level 1)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  1,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Tomb of the Consort",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Normal rarity amulet",
+                                "kind":  "Gear",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Mausoleum of the Praetor",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random Lesser Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Hunting Grounds",
+                                "objective":  "Kill The Crowbell",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Hunting Grounds",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Hunting Grounds",
+                                "objective":  "Complete the Ritual Altar",
+                                "reward":  "Uncut Skill Gem (Level 4)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  4,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Hunting Grounds",
+                                "objective":  "Complete the Dryadic Ritual",
+                                "reward":  "Uncut Support Gem (Level 1)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  1,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Freythorn",
+                                "objective":  "Kill The King in the Mists",
+                                "reward":  "+30 to Maximum Spirit",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Freythorn",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Support Gem (Level 1)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  1,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Freythorn",
+                                "objective":  "Kill The King in the Mists",
+                                "reward":  "Uncut Spirit Gem (Level 4)",
+                                "kind":  "SpiritGem",
+                                "gemLevel":  4,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Farmlands",
+                                "objective":  "Find Una\u0027s Lute and deliver it to Una",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Farmlands",
+                                "objective":  "Clear the Crop Circle ambush",
+                                "reward":  "Uncut Skill Gem (Level 4)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  4,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Village",
+                                "objective":  "Find Renly\u0027s Smithing Tools",
+                                "reward":  "Salvage Bench unlock",
+                                "kind":  "Unlock",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Village",
+                                "objective":  "Loot the Blacksmith\u0027s Chest behind Renly\u0027s Tools",
+                                "reward":  "Artificer\u0027s Orb and Blank Lesser Rune",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Village",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Village",
+                                "objective":  "Kill The Executioner",
+                                "reward":  "Uncut Support Gem (Level 1)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  1,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Village",
+                                "objective":  "Save Leitis",
+                                "reward":  "Uncut Skill Gem (Level 5)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  5,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Manor Ramparts",
+                                "objective":  "Click the noose at The Gallows",
+                                "reward":  "Uncut Support Gem (Level 1)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  1,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "The Manor Ramparts",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Skill Gem (Level 5)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  5,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Manor",
+                                "objective":  "Kill Candlemass, the Living Rite",
+                                "reward":  "+20 to Maximum Life",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 1",
+                                "zone":  "Ogham Manor",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Alchemy",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Vastiri Outskirts",
+                                "objective":  "Kill Rathbreaker and speak to Zarka",
+                                "reward":  "Uncut Skill Gem (Level 6)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  6,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Vastiri Outskirts",
+                                "objective":  "Loot the Devastated Camp",
+                                "reward":  "Uncut Support Gem (Level 2)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  2,
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Vastiri Outskirts",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Mawdun Quarry",
+                                "objective":  "Loot the Faridun War Cache",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Mawdun Quarry",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Spirit Gem (Level 5)",
+                                "kind":  "SpiritGem",
+                                "gemLevel":  5,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Mawdun Mine",
+                                "objective":  "Open the Munitions Bunker",
+                                "reward":  "Uncut Skill Gem (Level 6)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  6,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Mawdun Mine",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Support Gem (Level 2)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  2,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Traitor\u0027s Passage",
+                                "objective":  "Kill Balbala, the Traitor",
+                                "reward":  "Djinn Barya",
+                                "kind":  "Trial",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Traitor\u0027s Passage",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Traitor\u0027s Passage",
+                                "objective":  "Open the Bell Chest",
+                                "reward":  "Uncut Skill Gem (Level 6)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  6,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Halani Gates",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Keth",
+                                "objective":  "Kill Kabala, Constrictor Queen",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Keth",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Gemcutter\u0027s Prism",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Keth",
+                                "objective":  "Interact with Abandoned Prayer",
+                                "reward":  "Magic amulet",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Lost City",
+                                "objective":  "Kill The Ninth Treasure of Keth",
+                                "reward":  "Magic jewel",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Lost City",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Alchemy",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Lost City",
+                                "objective":  "Open the Golden Tomb",
+                                "reward":  "Uncut Spirit Gem (Level 6 or 7)",
+                                "kind":  "SpiritGem",
+                                "gemLevel":  6,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Buried Shrines",
+                                "objective":  "Open Suspicious Sarcophagus",
+                                "reward":  "Uncut Support Gem (Level 2)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  2,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Buried Shrines",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Lesser Jeweller\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Buried Shrines",
+                                "objective":  "Complete Elemental Offering",
+                                "reward":  "Magic resistance ring and matching rune",
+                                "kind":  "Choice",
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Buried Shrines",
+                                "objective":  "Complete City of the Seven Waters",
+                                "reward":  "Uncut Support Gem (Level 2)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  2,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Valley of the Titans",
+                                "objective":  "Place the Kabala and Sun Clan relics at the altar",
+                                "reward":  "+1 Charm Slot and charm effect choice",
+                                "kind":  "Choice",
+                                "confidence":  "High",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Valley of the Titans",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random unique item",
+                                "kind":  "Gear",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Titan Grotto",
+                                "objective":  "Kill Zalmarath and complete A Crown of Stone",
+                                "reward":  "Uncut Support Gem (Level 2) and 400 Gold",
+                                "kind":  "SupportGem",
+                                "gemLevel":  2,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Titan Grotto",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Chance Shard",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Titan Grotto",
+                                "objective":  "Interact with Titan\u0027s Sword",
+                                "reward":  "Random Lesser Rune",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Mastodon Badlands",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Regal Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Mastodon Badlands",
+                                "objective":  "Loot the Fossilised Memorial",
+                                "reward":  "Uncut Support Gem (Level 2)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  2,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Bone Pits",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Bone Pits",
+                                "objective":  "Complete A Theft of Ivory",
+                                "reward":  "Uncut Support Gem (Level 2) and 400 Gold",
+                                "kind":  "SupportGem",
+                                "gemLevel":  2,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Deshar",
+                                "objective":  "Find the Final Letter and deliver it to Shambrin",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Deshar",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random Lesser Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Deshar",
+                                "objective":  "Click The Unremembered",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Deshar",
+                                "objective":  "Kill the Watchful Twins",
+                                "reward":  "Level 28 Djinn Barya and rare loot",
+                                "kind":  "Trial",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "Path of Mourning",
+                                "objective":  "Open the Hushed Urn",
+                                "reward":  "Uncut Skill Gem (Level 8)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  8,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Spires of Deshar",
+                                "objective":  "Interact with the Sisters of Garukhan shrine",
+                                "reward":  "+10% to Lightning Resistance",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 2",
+                                "zone":  "The Spires of Deshar",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Gemcutter\u0027s Prism",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Sandswept Marsh",
+                                "objective":  "Complete the Foul Ritual",
+                                "reward":  "Uncut Skill Gem (Level 9)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  9,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Sandswept Marsh",
+                                "objective":  "Loot the Azak/Orok Campfire chest",
+                                "reward":  "Lesser Jeweller\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Sandswept Marsh",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Support Gem (Level 3)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  3,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Sandswept Marsh",
+                                "objective":  "Loot the Hanging Tree encounter",
+                                "reward":  "Magic Ring",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jungle Ruins",
+                                "objective":  "Kill Mighty Silverfist",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jungle Ruins",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Alchemy",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jungle Ruins",
+                                "objective":  "Loot the jungle camp chests",
+                                "reward":  "Rare gloves and trader access",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jungle Ruins",
+                                "objective":  "Summon Servi at the Jungle Grave",
+                                "reward":  "Rare Rawhide Belt or Linen Belt",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Venom Crypts",
+                                "objective":  "Deliver Corpse-snake Venom to Servi",
+                                "reward":  "Permanent utility choice",
+                                "kind":  "Choice",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Venom Crypts",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Magic Ring",
+                                "kind":  "Gear",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Venom Crypts",
+                                "objective":  "Complete Corpse-snake Venom",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Infested Barrens",
+                                "objective":  "Find the cave encounter",
+                                "reward":  "Uncut Support Gem",
+                                "kind":  "SupportGem",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Infested Barrens",
+                                "objective":  "Loot the infested camp chests",
+                                "reward":  "Rare boots and trader access",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Infested Barrens",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Azak Bog",
+                                "objective":  "Kill Ignagduk, the Bog Witch",
+                                "reward":  "+30 to Maximum Spirit",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Azak Bog",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Azak Bog",
+                                "objective":  "Kill Ignagduk, the Bog Witch",
+                                "reward":  "Uncut Spirit Gem",
+                                "kind":  "SpiritGem",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Chimeral Wetlands",
+                                "objective":  "Kill Xyclucian, the Chimera",
+                                "reward":  "Chimeral Inscribed Ultimatum and Trial of Chaos access",
+                                "kind":  "Trial",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Chimeral Wetlands",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Skill Gem (Level 9)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  9,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Chimeral Wetlands",
+                                "objective":  "Kill Xyclucian, the Chimera",
+                                "reward":  "Uncut Skill Gem (Level 9)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  9,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Chimeral Wetlands",
+                                "objective":  "Complete Toxic Bloom",
+                                "reward":  "Magic amulet",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jiquani\u0027s Machinarium",
+                                "objective":  "Kill Blackjaw, the Remnant",
+                                "reward":  "+10% to Fire Resistance",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jiquani\u0027s Machinarium",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jiquani\u0027s Sanctum",
+                                "objective":  "Interact with the Grand Soul Core Nexus",
+                                "reward":  "Uncut Spirit Gem (Level 10)",
+                                "kind":  "SpiritGem",
+                                "gemLevel":  10,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jiquani\u0027s Sanctum",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Jiquani\u0027s Sanctum",
+                                "objective":  "Use Paquate\u0027s Mechanism",
+                                "reward":  "Free Vaal Orb-style corruption",
+                                "kind":  "Unlock",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Matlan Waterways",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Spirit Gem (Level 10)",
+                                "kind":  "SpiritGem",
+                                "gemLevel":  10,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Drowned City",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Support Gem (Level 3)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  3,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Molten Vault",
+                                "objective":  "Kill Mektul, the Forgemaster",
+                                "reward":  "Uncut Skill Gem (Level 10)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  10,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Molten Vault",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random unique item",
+                                "kind":  "Gear",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Molten Vault",
+                                "objective":  "Return The Hammer of Kamasa to Oswald",
+                                "reward":  "Reforging Bench unlock",
+                                "kind":  "Unlock",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Molten Vault",
+                                "objective":  "Complete Treasures of Utzaal",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Apex of Filth",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Vaal Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Temple of Kopec",
+                                "objective":  "Kill Ketzuli, High Priest of the Sun",
+                                "reward":  "Uncut Skill Gem (Level 11)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  11,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Temple of Kopec",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Spirit Gem (Level 11)",
+                                "kind":  "SpiritGem",
+                                "gemLevel":  11,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Utzaal",
+                                "objective":  "Kill Viper Napuatzi",
+                                "reward":  "Uncut Support Gem (Level 3)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  3,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Utzaal",
+                                "objective":  "Kill Viper Napuatzi",
+                                "reward":  "Uncut Skill Gem (Level 11)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  11,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Utzaal",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random Jewel with chance for Time-Lost Jewel",
+                                "kind":  "Gear",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Utzaal",
+                                "objective":  "Loot the side-area idols",
+                                "reward":  "Golden, Grand, and Glorious Idols for gold",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Aggorat",
+                                "objective":  "Sacrifice the Sacrificial Heart at the altar",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "Aggorat",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Skill Gem (Level 11)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  11,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 3",
+                                "zone":  "The Black Chambers",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Vaal Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Kedge Bay",
+                                "objective":  "Loot the Abandoned Ship secret chest",
+                                "reward":  "Lesser Jeweller\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Kedge Bay",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Journey\u0027s End",
+                                "objective":  "Defeat Omniphobia and complete Dark Mists",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "High",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Journey\u0027s End",
+                                "objective":  "Defeat Omniphobia and complete Dark Mists",
+                                "reward":  "Uncut Skill Gem (Level 13)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  13,
+                                "confidence":  "High",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Journey\u0027s End",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Alchemy",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Isle of Kin",
+                                "objective":  "Loot the Fossilised Formation in the Doomed Mine",
+                                "reward":  "Lesser Jeweller\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Isle of Kin",
+                                "objective":  "Kill The Blind Beast",
+                                "reward":  "Blank Greater Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Isle of Kin",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Gemcutter\u0027s Prism",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Isle of Kin",
+                                "objective":  "Clear the Beast Pen",
+                                "reward":  "Uncut Skill Gem (Level 12)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  12,
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Isle of Kin",
+                                "objective":  "Clear the Beast Pen",
+                                "reward":  "Uncut Support Gem (Level 4)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  4,
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Volcanic Warrens",
+                                "objective":  "Kill the fire and lightning golems",
+                                "reward":  "Weighted Ruby Ring or Topaz Ring",
+                                "kind":  "Choice",
+                                "confidence":  "Medium",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Volcanic Warrens",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Support Gem (Level 4)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  4,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Eye of Hinekora",
+                                "objective":  "Visit Navali\u0027s Rest",
+                                "reward":  "5% increased Maximum Mana",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Eye of Hinekora",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Chaos Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Halls of the Dead",
+                                "objective":  "Obtain Ancestral Tattoos",
+                                "reward":  "Three permanent tattoo choices",
+                                "kind":  "Choice",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Halls of the Dead",
+                                "objective":  "Interact with Navali",
+                                "reward":  "Greater Mind Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "campaign-audit"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Halls of the Dead",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Halls of the Dead",
+                                "objective":  "Kill Yama the White",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Abandoned Prison",
+                                "objective":  "Complete Goddess of Justice",
+                                "reward":  "Flask recovery choice",
+                                "kind":  "Choice",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Abandoned Prison",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Solitary Confinement",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Shrike Island",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Support Gem (Level 4)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  4,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Whakapanu Island",
+                                "objective":  "Clear Crab Cave",
+                                "reward":  "Uncut Support Gem (Level 4)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  4,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Whakapanu Island",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Singing Caverns",
+                                "objective":  "Return the pearl from the Beckoning Clam to Rog",
+                                "reward":  "Rare Pearlescent Amulet",
+                                "kind":  "Gear",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Singing Caverns",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Magic Charm",
+                                "kind":  "Gear",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Arastas",
+                                "objective":  "Ring the Morning Bell",
+                                "reward":  "3 Regal Orbs",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Arastas",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Skill Gem (Level 12)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  12,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Arastas",
+                                "objective":  "Ring the Evening Bell",
+                                "reward":  "3 Exalted Orbs",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "The Excavation",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Rare Amulet",
+                                "kind":  "Gear",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Ngakanu",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Greater Jeweller\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Act 4",
+                                "zone":  "Heart of the Tribe",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Spirit Gem (Level 12)",
+                                "kind":  "SpiritGem",
+                                "gemLevel":  12,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Scorched Farmlands",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Uncut Support Gem (Level 4)",
+                                "kind":  "SupportGem",
+                                "gemLevel":  4,
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Stones of Serle",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "The Blackwood",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Greater Orb of Transmutation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Holten",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random Greater Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Wolvenhold",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Greater Orb of Augmentation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Wolvenhold",
+                                "objective":  "Kill Oswin, the Dread Warden",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Holten Estate",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Artificer\u0027s Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "The Khari Crossing",
+                                "objective":  "Find Molten One\u0027s Gift",
+                                "reward":  "+5% increased Maximum Life",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "The Khari Crossing",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Gemcutter\u0027s Prism",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "The Khari Crossing",
+                                "objective":  "Slay Akthi and Anundr",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Pools of Khatal",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Alchemy",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Qimah",
+                                "objective":  "Interact with Kochai\u0027s Pillar",
+                                "reward":  "One of seven swappable boons",
+                                "kind":  "Choice",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Qimah",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Sel Khari Sanctuary",
+                                "objective":  "Place the Baryas of Rageen and Yoon",
+                                "reward":  "Choice of rare ring, amulet, or jewel",
+                                "kind":  "Choice",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Sel Khari Sanctuary",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Orb of Chance",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "The Galai Gates",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Greater Orb of Augmentation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Qimah Reservoir",
+                                "objective":  "Restore the wells",
+                                "reward":  "Currency reward from each well",
+                                "kind":  "Currency",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Qimah Reservoir",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Greater Orb of Transmutation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Ashen Forest",
+                                "objective":  "Interact with the Ancient Monument",
+                                "reward":  "Uncut Skill Gem (Level 14)",
+                                "kind":  "SkillGem",
+                                "gemLevel":  14,
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Ashen Forest",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Rare Belt",
+                                "kind":  "Gear",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Kriar Village",
+                                "objective":  "Kill Lythara, the Wayward Spear",
+                                "reward":  "+40 to Maximum Spirit",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Kriar Village",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Random Greater Rune",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Howling Caves",
+                                "objective":  "Kill The Abominable Yeti",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Glacial Tarn",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Greater Orb of Augmentation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Howling Caves",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Chaos Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Kriar Peaks",
+                                "objective":  "Talk to Elder Madox",
+                                "reward":  "Free unique item choice",
+                                "kind":  "Choice",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Kriar Peaks",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Greater Orb of Transmutation",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Etched Ravine",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Exalted Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "The Cuachic Vault",
+                                "objective":  "Complete the zone league mechanic",
+                                "reward":  "Vaal Orb",
+                                "kind":  "Currency",
+                                "confidence":  "High",
+                                "source":  "league-mechanic-table"
+                            },
+                            {
+                                "act":  "Interlude",
+                                "zone":  "Kingsmarch",
+                                "objective":  "Complete all Interludes",
+                                "reward":  "Book of Specialisation (+2 Weapon Set Passive Skill Points)",
+                                "kind":  "Permanent",
+                                "confidence":  "Medium",
+                                "source":  "catalog-promoted-audit",
+                                "notes":  "Promoted from catalog-only audit on 2026-05-26 so strict audit covers this leveling row."
+                            }
+                        ]
+}

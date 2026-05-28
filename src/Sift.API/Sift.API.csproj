@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <RootNamespace>Sift.API</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Polly" Version="8.5.2" />
+        <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.0-preview.1.25080.5" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Sift.Core\Sift.Core.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Sift.API.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <EmbeddedResource Include="CraftingData\poec_data.json" LogicalName="Sift.API.CraftingData.poec_data.json" />
+        <EmbeddedResource Include="CraftingData\anointments_0_5.json" LogicalName="Sift.API.CraftingData.anointments_0_5.json" />
+    </ItemGroup>
+
+</Project>

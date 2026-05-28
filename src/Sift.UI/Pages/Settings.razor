@@ -1,0 +1,164 @@
+@page "/"
+@namespace Sift.UI.Pages
+@using Sift.Data
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+
+@inject SiftDbContext DbContext
+@inject IMemoryReaderSettingsService MemoryReaderSettings
+@inject IXpTrackingService XpTracking
+
+<div class="max-w-lg space-y-8">
+    <div>
+        <h1 class="text-2xl font-bold text-zinc-100">Authorization</h1>
+        <p class="text-sm text-zinc-500" style="margin-top:0.25rem">Connect your GGG account via OAuth to enable stash scanning.</p>
+        <div style="margin-top:0.75rem">
+            <OAuthConnect />
+        </div>
+    </div>
+
+    <div>
+        <h1 class="text-2xl font-bold text-zinc-100">Trade API</h1>
+        <p class="text-sm text-zinc-500" style="margin-top:0.25rem">Log in to enable pseudo searches and better rate limits.</p>
+        <div style="margin-top:0.75rem">
+            <TradeLoginConnect />
+        </div>
+    </div>
+
+    <LeagueSelector OnLeagueChanged="OnLeagueChanged" />
+
+    <div>
+        <h1 class="text-2xl font-bold text-zinc-100">Memory Reading</h1>
+        <p class="text-sm text-zinc-500" style="margin-top:0.25rem">
+            Optional live tracking reads the running PoE2 process. This is unsupported by GGG and should be enabled only if you accept that risk.
+        </p>
+        <div style="margin-top:0.75rem;display:flex;align-items:center;gap:0.5rem">
+            <input type="checkbox" id="memoryReader" checked="@_memoryReaderEnabled" @onchange="OnMemoryReaderChanged"
+                   style="accent-color:#f59e0b;width:1rem;height:1rem" />
+            <label for="memoryReader" class="text-sm text-zinc-300" style="cursor:pointer">
+                Enable memory-backed live tracking
+            </label>
+        </div>
+        @if (_showMemoryRisk)
+        {
+            <div style="margin-top:0.75rem;border:1px solid #92400e;background:rgba(146,64,14,0.18);border-radius:6px;padding:0.75rem">
+                <div class="text-sm text-zinc-200" style="font-weight:600">Acknowledge memory reading risk</div>
+                <p class="text-sm text-zinc-400" style="margin-top:0.35rem">
+                    Sift will open the PoE2 process with read access and may read XP, area, map modifier, and inventory state while live tracking runs.
+                </p>
+                <div style="display:flex;gap:0.5rem;margin-top:0.75rem">
+                    <button class="xp-btn xp-btn-start" @onclick="ConfirmEnableMemoryReading">Enable</button>
+                    <button class="xp-btn xp-btn-secondary" @onclick="CancelEnableMemoryReading">Cancel</button>
+                </div>
+            </div>
+        }
+        @if (_memoryReaderEnabled && _memoryRiskAcknowledgedAt is not null)
+        {
+            <div class="text-xs text-zinc-500" style="margin-top:0.5rem">
+                Risk acknowledged @_memoryRiskAcknowledgedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+            </div>
+        }
+    </div>
+
+    @if (_memoryReaderEnabled)
+    {
+        <div>
+            <h1 class="text-2xl font-bold text-zinc-100">XP Tracking</h1>
+            <div style="margin-top:0.75rem;display:flex;align-items:center;gap:0.5rem">
+                <input type="checkbox" id="autoTrack" checked="@_autoTrack" @onchange="OnAutoTrackChanged"
+                       style="accent-color:#f59e0b;width:1rem;height:1rem" />
+                <label for="autoTrack" class="text-sm text-zinc-300" style="cursor:pointer">
+                    Auto-start tracking when Live Tracking loads (uses last selected character)
+                </label>
+            </div>
+        </div>
+    }
+
+    <div class="text-xs text-zinc-600" style="margin-top:2rem">
+        This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
+    </div>
+</div>
+
+@code {
+    private const string AutoTrackKey = "XpTracker.AutoStart";
+    private bool _autoTrack = true;
+    private bool _memoryReaderEnabled;
+    private bool _showMemoryRisk;
+    private DateTimeOffset? _memoryRiskAcknowledgedAt;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var setting = DbContext.Settings.FirstOrDefault(s => s.Key == AutoTrackKey);
+            _autoTrack = setting?.Value != "false";
+        }
+        catch { }
+
+        try
+        {
+            var memorySettings = await MemoryReaderSettings.LoadAsync();
+            _memoryReaderEnabled = memorySettings.CanReadMemory;
+            _memoryRiskAcknowledgedAt = memorySettings.RiskAcknowledgedAt;
+        }
+        catch
+        {
+            _memoryReaderEnabled = false;
+            _memoryRiskAcknowledgedAt = null;
+        }
+    }
+
+    private void OnAutoTrackChanged(ChangeEventArgs e)
+    {
+        if (!_memoryReaderEnabled)
+            return;
+
+        _autoTrack = e.Value is true;
+        try
+        {
+            var setting = DbContext.Settings.FirstOrDefault(s => s.Key == AutoTrackKey);
+            if (setting is not null)
+                setting.Value = _autoTrack ? "true" : "false";
+            else
+                DbContext.Settings.Add(new Sift.Data.Entities.SettingEntity { Key = AutoTrackKey, Value = _autoTrack ? "true" : "false" });
+            DbContext.SaveChanges();
+        }
+        catch { }
+    }
+
+    private async Task OnMemoryReaderChanged(ChangeEventArgs e)
+    {
+        var requested = e.Value is true;
+        if (requested == _memoryReaderEnabled)
+            return;
+
+        if (requested)
+        {
+            _showMemoryRisk = true;
+            return;
+        }
+
+        var updated = await MemoryReaderSettings.SetMemoryReadingEnabledAsync(false);
+        XpTracking.StopTracking();
+        _memoryReaderEnabled = updated.CanReadMemory;
+        _memoryRiskAcknowledgedAt = updated.RiskAcknowledgedAt;
+        _showMemoryRisk = false;
+    }
+
+    private async Task ConfirmEnableMemoryReading()
+    {
+        var updated = await MemoryReaderSettings.SetMemoryReadingEnabledAsync(true);
+        _memoryReaderEnabled = updated.CanReadMemory;
+        _memoryRiskAcknowledgedAt = updated.RiskAcknowledgedAt;
+        _showMemoryRisk = false;
+    }
+
+    private void CancelEnableMemoryReading()
+    {
+        _showMemoryRisk = false;
+    }
+
+    private void OnLeagueChanged(string leagueId)
+    {
+    }
+}

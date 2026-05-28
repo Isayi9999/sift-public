@@ -1,0 +1,273 @@
+@inherits Microsoft.AspNetCore.Components.LayoutComponentBase
+@implements IDisposable
+@inject Sift.Core.Interfaces.IUpdateNotificationService UpdateNotification
+@inject Sift.Core.Interfaces.ISettingsWindowService SettingsWindow
+@inject Sift.Core.Interfaces.IGameMemoryReader GameMemory
+@inject Sift.Core.Interfaces.IMemoryReaderSettingsService MemoryReaderSettings
+@inject NavigationManager Nav
+
+<div class="flex h-screen bg-zinc-900 text-zinc-100">
+    <nav class="w-48 bg-zinc-950 border-r border-zinc-800 flex flex-col p-4">
+        <div class="text-xl font-bold text-amber-500 mb-6">Sift</div>
+        <NavLink href="/" Match="NavLinkMatch.All"
+                 class="nav-link" ActiveClass="nav-link-active">
+            Authorization
+        </NavLink>
+        <NavLink href="/trade-popup"
+                 class="nav-link" ActiveClass="nav-link-active">
+            Trade Popup
+        </NavLink>
+        <NavLink href="/stash"
+                 class="nav-link" ActiveClass="nav-link-active">
+            Stash Scanner
+        </NavLink>
+        @if (_memoryReadingEnabled)
+        {
+            <NavLink href="/xp" Match="NavLinkMatch.All"
+                     class="nav-link" ActiveClass="nav-link-active">
+                Live Tracking
+            </NavLink>
+            <NavLink href="/xp/analytics"
+                     class="nav-link nav-link-sub" ActiveClass="nav-link-active">
+                XP Analytics
+            </NavLink>
+            <NavLink href="/xp/loot"
+                     class="nav-link nav-link-sub" ActiveClass="nav-link-active">
+                Loot Analytics
+            </NavLink>
+        }
+        <NavLink href="/leveling"
+                 class="nav-link" ActiveClass="nav-link-active">
+            Leveling
+        </NavLink>
+        <NavLink href="/currency"
+                 class="nav-link" ActiveClass="nav-link-active">
+            Currency
+        </NavLink>
+        <NavLink href="/currency/pulse"
+                 class="nav-link nav-link-sub" ActiveClass="nav-link-active">
+            Pulse
+        </NavLink>
+        <NavLink href="/currency/trends"
+                 class="nav-link nav-link-sub" ActiveClass="nav-link-active">
+            Trends
+        </NavLink>
+        <NavLink href="/currency/arbitrage"
+                 class="nav-link nav-link-sub" ActiveClass="nav-link-active">
+            Arbitrage
+        </NavLink>
+        <NavLink href="/chat-commands"
+                 class="nav-link" ActiveClass="nav-link-active">
+            Chat Commands
+        </NavLink>
+        <NavLink href="/crafting"
+                 class="nav-link" ActiveClass="nav-link-active">
+            Crafting
+        </NavLink>
+        <NavLink href="/crafting/anointments"
+                 class="nav-link nav-link-sub" ActiveClass="nav-link-active">
+            Anointments
+        </NavLink>
+        <div style="margin-top: auto;">
+            <Sift.UI.Components.RateLimitPanel />
+        </div>
+        <div class="sidebar-game-status" title="@GameStatusTitle">
+            <span class="sidebar-game-dot @GameStatusDotClass"></span>
+            <span>@GameStatusText</span>
+        </div>
+        <a href="https://ko-fi.com/isayi" target="_blank"
+           class="nav-link" style="color: #f59e0b;">
+            Support Sift
+        </a>
+        <div class="sidebar-version">
+            v@(UpdateNotification.CurrentVersion)@if (UpdateNotification.IsUpdateReady)
+            {<span class="version-separator">&middot;</span><span class="version-update-text">@(UpdateNotification.PendingVersion) available</span>}
+        </div>
+    </nav>
+
+    <div class="flex-1 flex flex-col overflow-hidden">
+        @if (_showUpdateBanner && UpdateNotification.IsUpdateReady)
+        {
+            <div class="update-banner">
+                <span>Update v@(UpdateNotification.PendingVersion) is ready.</span>
+                <button class="update-banner-btn" @onclick="RestartToUpdate">Restart Now</button>
+                <button class="update-banner-dismiss" @onclick="DismissBanner">&times;</button>
+            </div>
+        }
+        <main class="flex-1 overflow-auto p-6">
+            @Body
+        </main>
+    </div>
+</div>
+
+@code {
+    private bool _showUpdateBanner;
+    private Timer? _updatePollTimer;
+    private Timer? _gameStatusTimer;
+    private int _gameStatusRefreshActive;
+    private int _inventoryStatusRefreshActive;
+    private bool _gameConnected;
+    private bool _inventoryConnected;
+    private bool _memoryReadingEnabled;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        SettingsWindow.NavigationRequested += OnNavigationRequested;
+        MemoryReaderSettings.Changed += OnMemorySettingsChanged;
+        _memoryReadingEnabled = MemoryReaderSettings.IsMemoryReadingEnabled;
+
+        if (UpdateNotification.IsUpdateReady)
+        {
+            _showUpdateBanner = true;
+        }
+        else
+        {
+            _updatePollTimer = new Timer(CheckForUpdate, null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        }
+
+        _gameStatusTimer = new Timer(CheckGameStatus, null, TimeSpan.Zero, TimeSpan.FromSeconds(5));
+    }
+
+    private void OnNavigationRequested(string path)
+    {
+        _ = InvokeAsync(() => Nav.NavigateTo(path));
+    }
+
+    private void CheckForUpdate(object? state)
+    {
+        if (!UpdateNotification.IsUpdateReady) return;
+
+        _showUpdateBanner = true;
+        _updatePollTimer?.Dispose();
+        _updatePollTimer = null;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void CheckGameStatus(object? state)
+    {
+        if (_disposed || System.Threading.Interlocked.Exchange(ref _gameStatusRefreshActive, 1) == 1)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (!MemoryReaderSettings.IsMemoryReadingEnabled)
+                {
+                    _memoryReadingEnabled = false;
+                    _gameConnected = false;
+                    _inventoryConnected = false;
+                    if (!_disposed)
+                        await InvokeAsync(StateHasChanged);
+                    return;
+                }
+
+                _memoryReadingEnabled = true;
+                var gameConnected = GameMemory.IsConnected;
+                if (!gameConnected)
+                    gameConnected = await GameMemory.TryConnectAsync();
+
+                _gameConnected = gameConnected;
+                if (!gameConnected)
+                    _inventoryConnected = false;
+
+                if (!_disposed)
+                    await InvokeAsync(StateHasChanged);
+
+                if (gameConnected)
+                    QueueInventoryStatusRead();
+            }
+            catch
+            {
+                _gameConnected = GameMemory.IsConnected;
+                _inventoryConnected = false;
+                if (!_disposed)
+                    await InvokeAsync(StateHasChanged);
+            }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _gameStatusRefreshActive, 0);
+            }
+        });
+    }
+
+    private void QueueInventoryStatusRead()
+    {
+        if (_disposed ||
+            !MemoryReaderSettings.IsMemoryReadingEnabled ||
+            System.Threading.Interlocked.Exchange(ref _inventoryStatusRefreshActive, 1) == 1)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var inventory = GameMemory.ReadCachedInventoryItems() ?? GameMemory.ReadInventoryItems();
+                _gameConnected = GameMemory.IsConnected;
+                _inventoryConnected = _gameConnected && inventory is not null;
+
+                if (!_disposed)
+                    await InvokeAsync(StateHasChanged);
+            }
+            catch
+            {
+                _gameConnected = GameMemory.IsConnected;
+                _inventoryConnected = false;
+                if (!_disposed)
+                    await InvokeAsync(StateHasChanged);
+            }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _inventoryStatusRefreshActive, 0);
+            }
+        });
+    }
+
+    private string GameStatusText => !_memoryReadingEnabled ? "Memory disabled" : (_gameConnected, _inventoryConnected) switch
+    {
+        (true, true) => "Inventory connected",
+        (true, false) => "Game connected",
+        _ => "Game offline"
+    };
+
+    private string GameStatusTitle => !_memoryReadingEnabled ? "Enable memory reading in Authorization to show game status" : (_gameConnected, _inventoryConnected) switch
+    {
+        (true, true) => "PoE2 is running and player inventory is readable",
+        (true, false) => "PoE2 is running, but player inventory is not readable yet",
+        _ => "PoE2 process is not connected"
+    };
+
+    private string GameStatusDotClass => !_memoryReadingEnabled ? "sidebar-game-dot-off" : (_gameConnected, _inventoryConnected) switch
+    {
+        (true, true) => "sidebar-game-dot-ok",
+        (true, false) => "sidebar-game-dot-warn",
+        _ => "sidebar-game-dot-off"
+    };
+
+    private void RestartToUpdate() => UpdateNotification.RestartToUpdate();
+
+    private void DismissBanner() => _showUpdateBanner = false;
+
+    private void OnMemorySettingsChanged(Sift.Core.Interfaces.MemoryReaderSettings settings)
+    {
+        _memoryReadingEnabled = settings.CanReadMemory;
+        if (!_memoryReadingEnabled)
+        {
+            _gameConnected = false;
+            _inventoryConnected = false;
+        }
+
+        if (!_disposed)
+            _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        SettingsWindow.NavigationRequested -= OnNavigationRequested;
+        MemoryReaderSettings.Changed -= OnMemorySettingsChanged;
+        _updatePollTimer?.Dispose();
+        _gameStatusTimer?.Dispose();
+    }
+}

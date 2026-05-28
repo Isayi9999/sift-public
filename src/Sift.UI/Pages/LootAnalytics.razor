@@ -1,0 +1,507 @@
+@page "/xp/loot"
+@namespace Sift.UI.Pages
+@using Microsoft.EntityFrameworkCore
+@using Microsoft.JSInterop
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+@implements IDisposable
+@inject IXpTrackingService XpTracking
+@inject IDbContextFactory<SiftDbContext> DbFactory
+@inject ICurrencyValueService CurrencyValues
+@inject IJSRuntime JS
+
+<div class="xp-page">
+    <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem">
+        <h1 class="text-2xl font-bold text-zinc-100" style="margin:0">Loot Analytics</h1>
+    </div>
+
+    @if (string.IsNullOrEmpty(_selectedCharacter))
+    {
+        <div class="xp-empty-state">
+            <div class="xp-empty-title">No character selected</div>
+            <div class="xp-empty-hint">Choose a character in Live Tracking first.</div>
+        </div>
+    }
+    else
+    {
+        <div class="xp-controls" style="margin-bottom:0.5rem">
+            <span class="auth-badge" title="Derived from Live Tracking selection">Character: @_selectedCharacter</span>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="xp-error-banner" style="color:#f87171;background:rgba(248,113,113,0.1);padding:0.5rem 0.75rem;border-radius:6px;margin-bottom:0.5rem;font-size:0.85rem">
+                @_error
+            </div>
+        }
+
+        @if (_unknownLoot.Count > 0)
+        {
+            <div class="unknown-loot-panel">
+                <div class="unknown-loot-header">
+                    <div>
+                        <div class="unknown-loot-title">Unmapped loot IDs</div>
+                        <div class="unknown-loot-subtitle">@_unknownLoot.Count item IDs need catalog review</div>
+                    </div>
+                    <div class="unknown-loot-actions">
+                        @if (!string.IsNullOrWhiteSpace(_unknownLootStatus))
+                        {
+                            <span class="unknown-loot-status">@_unknownLootStatus</span>
+                        }
+                        <button type="button" class="unknown-loot-button" @onclick="CopyUnknownLootReportAsync">Copy report</button>
+                        <button type="button" class="unknown-loot-button" @onclick="ClearUnknownLootAsync">Clear</button>
+                    </div>
+                </div>
+                <div class="unknown-loot-table-wrap">
+                    <table class="unknown-loot-table">
+                        <thead>
+                            <tr>
+                                <th>Item ID</th>
+                                <th>Zone</th>
+                                <th>Stack</th>
+                                <th>Delta</th>
+                                <th>Seen</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in _unknownLoot.Take(12))
+                            {
+                                <tr>
+                                    <td><code>@item.ItemId</code></td>
+                                    <td>@FormatUnknownLootZone(item)</td>
+                                    <td>@item.StackSize</td>
+                                    <td>@FormatUnknownLootDelta(item)</td>
+                                    <td title="@item.LastSeenAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">@FormatRelativeTime(item.LastSeenAt)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+
+        @if (_loading)
+        {
+            <div class="xp-empty-state" style="padding:1.5rem">
+                <div class="loading-spinner"></div>
+            </div>
+        }
+        else if (_sessions.Count > 0)
+        {
+            <div class="xp-zone-stats">
+                <table class="xp-zone-table">
+                    <thead>
+                        <tr>
+                            <th>Session</th>
+                            <th>Name</th>
+                            <th>Duration</th>
+                            <th>Maps</th>
+                            <th>Value</th>
+                            <th>Loot</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var session in _sessions)
+                        {
+                            <tr>
+                                <td>@session.StartedAt.ToLocalTime().ToString("MMM dd HH:mm")</td>
+                                <td>@(string.IsNullOrWhiteSpace(session.Label) ? "--" : session.Label)</td>
+                                <td>@FormatDuration(session.Duration)</td>
+                                <td>@session.Maps</td>
+                                <td class="@GetLootSummaryClass(session.Deltas)" title="@FormatLootDetails(session.Deltas)">
+                                    @if (TryCalculateLootChaosValue(session.Deltas, out var lootChaosValue, out var lootUnpricedCount))
+                                    {
+                                        <span class="xp-loot-value">
+                                            <span>@(lootUnpricedCount > 0 ? "~" : "")@FormatSignedChaosAmount(lootChaosValue)</span>
+                                            <img src="@LocalCurrencyIcon("chaos")" class="xp-loot-currency-icon" alt="chaos" />
+                                        </span>
+                                    }
+                                    else if (session.TotalPositiveItems > 0)
+                                    {
+                                        <span class="xp-stat-primary">+@session.TotalPositiveItems</span>
+                                    }
+                                    else
+                                    {
+                                        <span style="color:#71717a">--</span>
+                                    }
+                                </td>
+                                <td>
+                                    @if (session.Deltas.Count == 0)
+                                    {
+                                        <span style="color:#71717a">--</span>
+                                    }
+                                    else
+                                    {
+                                        <div style="display:flex;gap:0.25rem;flex-wrap:wrap">
+                                            @foreach (var delta in session.Deltas.Take(12))
+                                            {
+                                                <span class="xp-mod-tag @GetLootTagClass(delta)">@FormatDelta(delta)</span>
+                                            }
+                                            @if (session.Deltas.Count > 12)
+                                            {
+                                                <span class="xp-mod-tag">+@(session.Deltas.Count - 12) more</span>
+                                            }
+                                        </div>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        else
+        {
+            <div class="xp-empty-state" style="padding:1.5rem">
+                <div class="xp-empty-hint">No tracked loot yet for @_selectedCharacter</div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private const string LiveTrackingCharacterSettingKey = "XpTracker.LastCharacter";
+
+    private IReadOnlyList<SessionLootSummary> _sessions = [];
+    private IReadOnlyList<UnknownInventoryItemObservation> _unknownLoot = [];
+    private string _selectedCharacter = "";
+    private bool _loading;
+    private bool _loadingData;
+    private bool _disposed;
+    private int _refreshQueued;
+    private string? _error;
+    private string? _unknownLootStatus;
+    private IReadOnlyDictionary<string, double> _currencyChaosValues = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+
+    protected override void OnInitialized()
+    {
+        XpTracking.ActivityOccurred += OnActivityOccurred;
+        XpTracking.SessionUpdated += OnSessionUpdated;
+
+        ResolveSelectedCharacter();
+    }
+
+    private void ResolveSelectedCharacter()
+    {
+        if (_disposed)
+            return;
+
+        var character = XpTracking.ActiveCharacter;
+        if (string.IsNullOrEmpty(character))
+            character = LoadLiveTrackingCharacter();
+
+        if (string.Equals(_selectedCharacter, character, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _selectedCharacter = character ?? "";
+        _sessions = [];
+        _unknownLoot = [];
+        if (!string.IsNullOrEmpty(_selectedCharacter))
+            _ = LoadDataAsync();
+    }
+
+    private void OnSessionUpdated(XpSessionState state)
+    {
+        if (_disposed)
+            return;
+
+        if (!string.Equals(_selectedCharacter, state.CharacterName, StringComparison.OrdinalIgnoreCase))
+        {
+            _selectedCharacter = state.CharacterName;
+            _sessions = [];
+            _unknownLoot = [];
+            _ = LoadDataAsync();
+        }
+    }
+
+    private async Task LoadDataAsync(bool showSpinner = true)
+    {
+        if (_loadingData || string.IsNullOrEmpty(_selectedCharacter))
+            return;
+
+        _loadingData = true;
+        if (showSpinner)
+            _loading = true;
+
+        try
+        {
+            _error = null;
+            var character = _selectedCharacter;
+            var sessions = await XpTracking.GetSessionLootAsync(character);
+            var unknownLoot = await XpTracking.GetUnknownInventoryItemsAsync(character);
+            if (sessions.Count > 0)
+            {
+                try
+                {
+                    _currencyChaosValues = await CurrencyValues.GetChaosValuesAsync(sessions[0].League);
+                }
+                catch
+                {
+                }
+            }
+            if (!_disposed && string.Equals(_selectedCharacter, character, StringComparison.OrdinalIgnoreCase))
+            {
+                _sessions = sessions;
+                _unknownLoot = unknownLoot;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to load loot analytics: {ex.Message}";
+        }
+        finally
+        {
+            _loadingData = false;
+            if (showSpinner)
+                _loading = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnActivityOccurred(ActivityEvent activity)
+    {
+        if (_disposed)
+            return;
+
+        if (activity is ActivityEvent.SessionStart ss)
+        {
+            _selectedCharacter = ss.CharacterName;
+            _sessions = [];
+            _unknownLoot = [];
+            QueueRefresh();
+        }
+        else if (activity is ActivityEvent.CurrencyDelta or ActivityEvent.SessionEnd)
+        {
+            QueueRefresh();
+        }
+    }
+
+    private void QueueRefresh()
+    {
+        if (_disposed || string.IsNullOrEmpty(_selectedCharacter))
+            return;
+
+        if (XpTracking.ActiveCharacter is not null &&
+            !string.Equals(XpTracking.ActiveCharacter, _selectedCharacter, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (System.Threading.Interlocked.Exchange(ref _refreshQueued, 1) == 1)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1));
+                while (!_disposed && _loadingData)
+                    await Task.Delay(100);
+
+                if (_disposed)
+                    return;
+
+                await InvokeAsync(async () =>
+                {
+                    System.Threading.Interlocked.Exchange(ref _refreshQueued, 0);
+                    if (!_disposed)
+                        await LoadDataAsync(showSpinner: false);
+                });
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        });
+    }
+
+    private string? LoadLiveTrackingCharacter()
+    {
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            return db.Settings.FirstOrDefault(s => s.Key == LiveTrackingCharacterSettingKey)?.Value;
+        }
+        catch { return null; }
+    }
+
+    private async Task CopyUnknownLootReportAsync()
+    {
+        if (_unknownLoot.Count == 0)
+            return;
+
+        var report = BuildUnknownLootReport();
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", report);
+            _unknownLootStatus = "Copied";
+        }
+        catch (Exception ex)
+        {
+            _unknownLootStatus = $"Copy failed: {ex.Message}";
+        }
+    }
+
+    private async Task ClearUnknownLootAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_selectedCharacter))
+            return;
+
+        await XpTracking.ClearUnknownInventoryItemsAsync(_selectedCharacter);
+        _unknownLoot = [];
+        _unknownLootStatus = "Cleared";
+    }
+
+    private string BuildUnknownLootReport()
+    {
+        var lines = new List<string>
+        {
+            $"Sift unknown loot report - {_selectedCharacter} - {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}"
+        };
+
+        foreach (var item in _unknownLoot)
+        {
+            lines.Add(string.Join('\t', [
+                item.ItemId,
+                item.DisplayName,
+                item.League,
+                item.ZoneName ?? "",
+                item.AreaLevel.ToString(),
+                item.StackSize.ToString(),
+                item.LastQuantityDelta?.ToString() ?? "",
+                item.TotalQuantityDelta.ToString(),
+                item.ObservationCount.ToString(),
+                item.FirstSeenAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
+                item.LastSeenAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")
+            ]));
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string FormatUnknownLootZone(UnknownInventoryItemObservation item)
+    {
+        var zone = string.IsNullOrWhiteSpace(item.ZoneName) ? "Unknown" : item.ZoneName;
+        return item.AreaLevel > 0 ? $"{zone} L{item.AreaLevel}" : zone;
+    }
+
+    private static string FormatUnknownLootDelta(UnknownInventoryItemObservation item) =>
+        item.LastQuantityDelta is { } delta
+            ? $"{(delta > 0 ? "+" : "")}{delta}"
+            : "--";
+
+    private static string FormatRelativeTime(DateTimeOffset timestamp)
+    {
+        var age = DateTimeOffset.UtcNow - timestamp.ToUniversalTime();
+        if (age.TotalMinutes < 1) return "now";
+        if (age.TotalHours < 1) return $"{(int)age.TotalMinutes}m";
+        if (age.TotalDays < 1) return $"{(int)age.TotalHours}h";
+        return $"{(int)age.TotalDays}d";
+    }
+
+    private static string FormatDelta(GameInventoryDelta delta) =>
+        $"{(delta.QuantityDelta > 0 ? "+" : "")}{delta.QuantityDelta} {delta.DisplayName}";
+
+    private static string GetLootTagClass(GameInventoryDelta delta) =>
+        delta.QuantityDelta < 0 ? "xp-mod-tag-danger" : "xp-mod-tag-xp";
+
+    private string FormatLootDetails(IReadOnlyList<GameInventoryDelta> deltas)
+    {
+        if (deltas.Count == 0)
+            return "";
+
+        var parts = deltas.Select(delta =>
+        {
+            var text = FormatDelta(delta);
+            return TryGetCurrencyChaosValue(delta, out var unitChaos)
+                ? $"{text} ({FormatSignedChaosValue(delta.QuantityDelta * unitChaos)})"
+                : text;
+        }).ToList();
+
+        return TryCalculateLootChaosValue(deltas, out var chaosValue, out var unpricedCount)
+            ? $"{(unpricedCount > 0 ? "Known value" : "Value")}: {(unpricedCount > 0 ? "~" : "")}{FormatSignedChaosValue(chaosValue)} | {string.Join(", ", parts)}"
+            : string.Join(", ", parts);
+    }
+
+    private string GetLootSummaryClass(IReadOnlyList<GameInventoryDelta> deltas)
+    {
+        if (deltas.Count == 0)
+            return "xp-loot-empty";
+
+        if (TryCalculateLootChaosValue(deltas, out var chaosValue, out _))
+            return chaosValue < 0
+                ? "xp-loot-summary xp-loot-value-negative"
+                : "xp-loot-summary xp-loot-value-positive";
+
+        return "xp-loot-summary xp-loot-positive";
+    }
+
+    private bool TryCalculateLootChaosValue(
+        IReadOnlyList<GameInventoryDelta> deltas,
+        out double chaosValue,
+        out int unpricedCount)
+    {
+        chaosValue = 0;
+        unpricedCount = 0;
+        var pricedCount = 0;
+
+        foreach (var delta in deltas)
+        {
+            if (TryGetCurrencyChaosValue(delta, out var unitChaos))
+            {
+                chaosValue += delta.QuantityDelta * unitChaos;
+                pricedCount++;
+            }
+            else
+            {
+                unpricedCount++;
+            }
+        }
+
+        return pricedCount > 0;
+    }
+
+    private bool TryGetCurrencyChaosValue(GameInventoryDelta delta, out double unitChaos) =>
+        _currencyChaosValues.TryGetValue(delta.DisplayName, out unitChaos) ||
+        _currencyChaosValues.TryGetValue(delta.ItemId, out unitChaos);
+
+    private static string FormatSignedChaosValue(double value)
+    {
+        var amount = FormatSignedChaosAmount(value);
+        return amount == "0" ? "0c" : $"{amount}c";
+    }
+
+    private static string FormatSignedChaosAmount(double value)
+    {
+        if (Math.Abs(value) < 0.005)
+            return "0";
+
+        var sign = value > 0 ? "+" : "-";
+        return $"{sign}{FormatChaosAmount(Math.Abs(value))}";
+    }
+
+    private static string FormatChaosAmount(double value)
+    {
+        return (value switch
+        {
+            >= 10_000 => $"{value / 1_000:F1}K",
+            >= 100 => $"{value:F0}",
+            >= 1 => $"{value:F1}",
+            _ => $"{value:F2}"
+        }).Replace(".0", "", StringComparison.Ordinal);
+    }
+
+    private static string LocalCurrencyIcon(string id) => $"/_content/Sift.UI/img/{id}.png";
+
+    private static string FormatDuration(TimeSpan ts)
+    {
+        if (ts.TotalHours >= 1)
+            return $"{(int)ts.TotalHours}h {ts.Minutes:D2}m";
+        return $"{ts.Minutes}m {ts.Seconds:D2}s";
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        XpTracking.ActivityOccurred -= OnActivityOccurred;
+        XpTracking.SessionUpdated -= OnSessionUpdated;
+    }
+}

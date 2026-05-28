@@ -1,0 +1,129 @@
+@namespace Sift.UI.Components
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+@using Sift.Data.Entities
+@using Microsoft.EntityFrameworkCore
+
+@inject ILeagueService LeagueService
+@inject SiftDbContext DbContext
+@implements IDisposable
+
+<div class="space-y-4">
+    <h2 class="text-lg font-semibold text-zinc-100">League</h2>
+
+    @if (_loading)
+    {
+        <p class="text-zinc-400 text-sm">Loading leagues...</p>
+    }
+    else if (_leagues.Count == 0)
+    {
+        <p class="text-zinc-400 text-sm">No leagues available.</p>
+    }
+    else
+    {
+        <select @bind="_selectedLeagueId"
+                @bind:after="OnLeagueSelectionChanged"
+                class="w-full px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-lg text-zinc-100
+                       focus:outline-none focus:border-amber-500 text-sm">
+            <option value="">Select a league...</option>
+
+            @{
+                var challengeLeagues = _leagues.Where(l => l.Category == LeagueCategory.Challenge).ToList();
+                var standardLeagues = _leagues.Where(l => l.Category == LeagueCategory.Standard).ToList();
+            }
+
+            @if (challengeLeagues.Count > 0)
+            {
+                <optgroup label="Challenge Leagues">
+                    @foreach (var league in challengeLeagues)
+                    {
+                        <option value="@league.Id">@league.Name</option>
+                    }
+                </optgroup>
+            }
+
+            @if (standardLeagues.Count > 0)
+            {
+                <optgroup label="Standard">
+                    @foreach (var league in standardLeagues)
+                    {
+                        <option value="@league.Id">@league.Name</option>
+                    }
+                </optgroup>
+            }
+        </select>
+
+        @if (!string.IsNullOrEmpty(_selectedLeagueId))
+        {
+            <p class="text-zinc-500 text-xs">Selected: @_selectedLeagueId</p>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public EventCallback<string> OnLeagueChanged { get; set; }
+
+    private List<League> _leagues = [];
+    private string _selectedLeagueId = "";
+    private bool _loading = true;
+    private bool _disposed;
+
+    protected override Task OnInitializedAsync()
+    {
+        _ = LoadLeaguesAsync();
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadLeaguesAsync()
+    {
+        try
+        {
+            await DbContext.Database.EnsureCreatedAsync();
+
+            var saved = await DbContext.Settings
+                .FirstOrDefaultAsync(s => s.Key == "SelectedLeague");
+            if (saved is not null)
+                _selectedLeagueId = saved.Value;
+
+            _leagues = (await LeagueService.GetLeaguesAsync()).ToList();
+        }
+        catch
+        {
+            _leagues = [];
+        }
+        finally
+        {
+            _loading = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task OnLeagueSelectionChanged()
+    {
+        var existing = await DbContext.Settings
+            .FirstOrDefaultAsync(s => s.Key == "SelectedLeague");
+
+        if (existing is not null)
+        {
+            existing.Value = _selectedLeagueId;
+        }
+        else
+        {
+            DbContext.Settings.Add(new SettingEntity
+            {
+                Key = "SelectedLeague",
+                Value = _selectedLeagueId
+            });
+        }
+
+        await DbContext.SaveChangesAsync();
+        await OnLeagueChanged.InvokeAsync(_selectedLeagueId);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+    }
+}

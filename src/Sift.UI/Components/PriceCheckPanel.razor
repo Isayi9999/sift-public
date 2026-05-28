@@ -1,0 +1,899 @@
+@using Microsoft.Extensions.Logging
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+@inject IOverlayStateService OverlayState
+@inject IPriceCheckService PriceCheckService
+@inject IStatDataService StatDataService
+@inject IOverlayWindowService WindowService
+@inject ITrendAdvisor TrendAdvisor
+@inject ICurrencyDisplayService CurrencyDisplay
+@inject IDbContextFactory<SiftDbContext> DbFactory
+@inject IJSRuntime JS
+@inject ILogger<PriceCheckPanel> Logger
+@implements IDisposable
+
+@if (OverlayState.IsVisible)
+{
+    <div class="price-check-panel">
+        @if (OverlayState.CurrentResult?.IsLoading == true)
+        {
+            <div class="pc-section">
+                <div class="flex items-center justify-center p-4">
+                    <div class="loading-spinner"></div>
+                    <span class="text-zinc-400 ml-3">Checking price...</span>
+                </div>
+            </div>
+        }
+        else if (OverlayState.CurrentContext is null && OverlayState.CurrentResult?.Error is not null)
+        {
+            <div class="pc-header">
+                <span class="text-zinc-400 text-sm">Price Check</span>
+                <button class="price-check-close" @onclick="OnClose">&times;</button>
+            </div>
+            <div class="pc-section">
+                <div class="text-red-400 text-sm">@OverlayState.CurrentResult.Error</div>
+            </div>
+        }
+        else if (OverlayState.CurrentContext is not null)
+        {
+            var ctx = OverlayState.CurrentContext;
+
+            <div class="pc-header @GetRarityClass(ctx.Item.Rarity)">
+                <div>
+                    <div class="pc-header-top">
+                        <span class="font-bold">@ctx.Item.Name</span>
+                        @if (ctx.Estimate is not null)
+                        {
+                            var estimateDisplay = EstimateDisplayFor(ctx.Estimate);
+                            <span class="pc-estimate-badge" title="@ctx.Estimate.Source">
+                                <span class="pc-estimate-chaos">@estimateDisplay.Amount</span>@CurrencyLabel(estimateDisplay.CurrencyName, estimateDisplay.Fallback)
+                            </span>
+                            @if (ctx.Estimate.SparklineData is { Length: > 1 })
+                            {
+                                <svg class="pc-sparkline" viewBox="0 0 42 16" preserveAspectRatio="none">
+                                    <defs>
+                                        <linearGradient id="@(ctx.Estimate.TotalChange >= 0 ? "sparkGradUp" : "sparkGradDown")" x1="0" y1="0" x2="0" y2="1">
+                                            <stop offset="0%" stop-color="@(ctx.Estimate.TotalChange >= 0 ? "#22c55e" : "#ef4444")" stop-opacity="0.35" />
+                                            <stop offset="100%" stop-color="@(ctx.Estimate.TotalChange >= 0 ? "#22c55e" : "#ef4444")" stop-opacity="0.03" />
+                                        </linearGradient>
+                                    </defs>
+                                    <polygon
+                                        fill="url(@(ctx.Estimate.TotalChange >= 0 ? "#sparkGradUp" : "#sparkGradDown"))"
+                                        points="@SparklineFillPoints(ctx.Estimate.SparklineData)" />
+                                    <polyline
+                                        fill="none"
+                                        stroke="@(ctx.Estimate.TotalChange >= 0 ? "#22c55e" : "#ef4444")"
+                                        stroke-width="1.5"
+                                        stroke-linejoin="round"
+                                        stroke-linecap="round"
+                                        points="@SparklinePoints(ctx.Estimate.SparklineData)" />
+                                </svg>
+                                @if (ctx.Estimate.TotalChange.HasValue)
+                                {
+                                    <span class="@(ctx.Estimate.TotalChange >= 0 ? "pc-trend-up" : "pc-trend-down")">
+                                        @(ctx.Estimate.TotalChange >= 0 ? "+" : "")@(ctx.Estimate.TotalChange.Value.ToString("N0"))%
+                                    </span>
+                                }
+                            }
+                        }
+                        else if (ctx.EstimateError is not null)
+                        {
+                            <span class="text-red-400 text-xs" style="margin-left:8px">@ctx.EstimateError</span>
+                        }
+                    </div>
+                    @if (ctx.Item.Name != ctx.Item.TypeLine || ctx.BaseDefenses is not null)
+                    {
+                        <div class="text-sm text-zinc-400">
+                            @if (ctx.Item.Name != ctx.Item.TypeLine)
+                            {
+                                @ctx.Item.TypeLine
+                            }
+                            @if (ctx.BaseDefenses is not null)
+                            {
+                                @if (ctx.BaseDefenses.Armour.HasValue)
+                                {
+                                    <span class="base-defense-badge">AR @ctx.BaseDefenses.Armour</span>
+                                }
+                                @if (ctx.BaseDefenses.Evasion.HasValue)
+                                {
+                                    <span class="base-defense-badge">EV @ctx.BaseDefenses.Evasion</span>
+                                }
+                                @if (ctx.BaseDefenses.EnergyShield.HasValue)
+                                {
+                                    <span class="base-defense-badge">ES @ctx.BaseDefenses.EnergyShield</span>
+                                }
+                                <span class="base-rank-badge @GetRankClass(ctx.BaseDefenses.Rank)" title="#@ctx.BaseDefenses.Rank of @ctx.BaseDefenses.ClassSize in class">#@ctx.BaseDefenses.Rank<span class="base-rank-total">/@ctx.BaseDefenses.ClassSize</span></span>
+                            }
+                        </div>
+                    }
+                </div>
+                <button class="price-check-close" @onclick="OnClose">&times;</button>
+            </div>
+
+            @if (ctx.Item.Rarity == ItemRarity.Currency && _currencyTrend is not null)
+            {
+                <div style="padding:0.375rem 0.75rem;background:#1a1a1f;border-bottom:1px solid #27272a">
+                    <div style="display:flex;align-items:center;gap:0.5rem;font-size:0.8125rem">
+                        <span class="@TrendSignalClass(_currencyTrend.Signal) font-semibold">
+                            @TrendSignalLabel(_currencyTrend.Signal)
+                        </span>
+                        <span class="@(_currencyTrend.Trend.RocPercent >= 0 ? "text-green-400" : "text-red-400")" style="font-size:0.75rem;font-weight:600;white-space:nowrap">
+                            @(_currencyTrend.Trend.RocPercent >= 0 ? "+" : "")@_currencyTrend.Trend.RocPercent.ToString("F1")% 7d
+                        </span>
+                        @if (_currencyTrend.Trend.SparklineData is { Length: > 1 })
+                        {
+                            <svg width="40" height="14" viewBox="0 0 40 14" style="vertical-align:middle;flex-shrink:0">
+                                <polyline points="@TrendSparkline(_currencyTrend.Trend.SparklineData)"
+                                          fill="none"
+                                          stroke="@(_currencyTrend.Trend.RocPercent >= 0 ? "#4ade80" : "#f87171")"
+                                          stroke-width="1.5" />
+                            </svg>
+                        }
+                    </div>
+                    <div class="text-zinc-500" style="font-size:0.6875rem;margin-top:0.125rem">@_currencyTrend.Reasoning</div>
+                </div>
+            }
+
+            @if (ctx.Item.Rarity != ItemRarity.Currency)
+            {
+            <div class="pc-body @(IsSimpleItem(ctx) ? "pc-body-simple" : "")">
+                @if (!IsSimpleItem(ctx))
+                {
+                <div class="pc-col-filters">
+                    @if (HasThresholdedStats(ctx))
+                    {
+                        <div class="pc-section pc-threshold-section">
+                            <div class="pc-threshold-header">
+                                <span class="pc-criteria-label">Stat Threshold</span>
+                                <span class="pc-threshold-value">@_statThreshold%</span>
+                            </div>
+                            <input type="range"
+                                   min="50"
+                                   max="100"
+                                   step="5"
+                                   value="@_statThreshold"
+                                   @onchange="OnThresholdChanged"
+                                   class="pc-threshold-range"
+                                   title="Recalculate filter minimums and search again" />
+                            <div class="pc-threshold-ticks">
+                                <span>50%</span>
+                                <span>100%</span>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="pc-section">
+                        <div class="pc-criteria-label">Item Filters</div>
+                        <div class="mod-filter-row">
+                            <input type="checkbox" @bind="ctx.ItemLevelEnabled" class="mod-filter-check" />
+                            <span class="mod-filter-text @(ctx.ItemLevelEnabled ? "" : "mod-filter-disabled")">Item Level</span>
+                            <button type="button"
+                                    class="mod-filter-operator"
+                                    disabled="@(!ctx.ItemLevelEnabled)"
+                                    title="Cycle item level comparison"
+                                    @onclick="() => CycleItemLevelOperator(ctx)">
+                                @OperatorLabel(ctx.ItemLevelOperator)
+                            </button>
+                            <input type="number" @bind="ctx.ItemLevelMin" class="mod-filter-value" step="1"
+                                   disabled="@(!ctx.ItemLevelEnabled)" />
+                        </div>
+                        @if (ctx.ArmourMin.HasValue)
+                        {
+                            <div class="mod-filter-row">
+                                <input type="checkbox" @bind="ctx.ArmourEnabled" class="mod-filter-check" />
+                                <span class="mod-filter-text @(ctx.ArmourEnabled ? "" : "mod-filter-disabled")">Armour</span>
+                                <button type="button"
+                                        class="mod-filter-operator"
+                                        disabled="@(!ctx.ArmourEnabled)"
+                                        title="Cycle armour comparison"
+                                        @onclick="() => CycleArmourOperator(ctx)">
+                                    @OperatorLabel(ctx.ArmourOperator)
+                                </button>
+                                <input type="number" @bind="ctx.ArmourMin" class="mod-filter-value" step="1"
+                                       disabled="@(!ctx.ArmourEnabled)" />
+                            </div>
+                        }
+                        @if (ctx.EvasionMin.HasValue)
+                        {
+                            <div class="mod-filter-row">
+                                <input type="checkbox" @bind="ctx.EvasionEnabled" class="mod-filter-check" />
+                                <span class="mod-filter-text @(ctx.EvasionEnabled ? "" : "mod-filter-disabled")">Evasion</span>
+                                <button type="button"
+                                        class="mod-filter-operator"
+                                        disabled="@(!ctx.EvasionEnabled)"
+                                        title="Cycle evasion comparison"
+                                        @onclick="() => CycleEvasionOperator(ctx)">
+                                    @OperatorLabel(ctx.EvasionOperator)
+                                </button>
+                                <input type="number" @bind="ctx.EvasionMin" class="mod-filter-value" step="1"
+                                       disabled="@(!ctx.EvasionEnabled)" />
+                            </div>
+                        }
+                        @if (ctx.EnergyShieldMin.HasValue)
+                        {
+                            <div class="mod-filter-row">
+                                <input type="checkbox" @bind="ctx.EnergyShieldEnabled" class="mod-filter-check" />
+                                <span class="mod-filter-text @(ctx.EnergyShieldEnabled ? "" : "mod-filter-disabled")">Energy Shield</span>
+                                <button type="button"
+                                        class="mod-filter-operator"
+                                        disabled="@(!ctx.EnergyShieldEnabled)"
+                                        title="Cycle energy shield comparison"
+                                        @onclick="() => CycleEnergyShieldOperator(ctx)">
+                                    @OperatorLabel(ctx.EnergyShieldOperator)
+                                </button>
+                                <input type="number" @bind="ctx.EnergyShieldMin" class="mod-filter-value" step="1"
+                                       disabled="@(!ctx.EnergyShieldEnabled)" />
+                            </div>
+                        }
+                        @if (ctx.SocketsMin.HasValue)
+                        {
+                            <div class="mod-filter-row">
+                                <input type="checkbox" @bind="ctx.SocketsEnabled" class="mod-filter-check" />
+                                <span class="mod-filter-text @(ctx.SocketsEnabled ? "" : "mod-filter-disabled")">Sockets</span>
+                                <button type="button"
+                                        class="mod-filter-operator"
+                                        disabled="@(!ctx.SocketsEnabled)"
+                                        title="Cycle socket comparison"
+                                        @onclick="() => CycleSocketsOperator(ctx)">
+                                    @OperatorLabel(ctx.SocketsOperator)
+                                </button>
+                                <input type="number" @bind="ctx.SocketsMin" class="mod-filter-value" step="1"
+                                       disabled="@(!ctx.SocketsEnabled)" />
+                            </div>
+                        }
+                        <div class="mod-filter-row">
+                            <span class="mod-filter-text">Corrupted</span>
+                            <select @bind="ctx.Corrupted" class="mod-filter-select">
+                                <option value="@CorruptedFilter.Any">Any</option>
+                                <option value="@CorruptedFilter.Yes">Yes</option>
+                                <option value="@CorruptedFilter.No">No</option>
+                            </select>
+                        </div>
+                        <div class="mod-filter-row" title="Replace individual fire, cold, and lightning resistance filters with the trade site's total elemental resistance pseudo stat.">
+                            <input type="checkbox" @bind="ctx.WeightedResistances" class="mod-filter-check" />
+                            <span class="mod-filter-text @(ctx.WeightedResistances ? "" : "mod-filter-disabled")">Pseudo Resistances</span>
+                        </div>
+                        <div class="mod-filter-row" title="Replace individual Str/Dex/Int filters with the trade site's total attributes pseudo stat.">
+                            <input type="checkbox" @bind="ctx.WeightedAttributes" class="mod-filter-check" />
+                            <span class="mod-filter-text @(ctx.WeightedAttributes ? "" : "mod-filter-disabled")">Pseudo Attributes</span>
+                        </div>
+                        <div class="mod-filter-row" title="Only show instant buyout listings (filters out in-person trade listings).">
+                            <input type="checkbox" @bind="ctx.InstantBuyout" class="mod-filter-check" />
+                            <span class="mod-filter-text @(ctx.InstantBuyout ? "" : "mod-filter-disabled")">Instant Buyout Only</span>
+                        </div>
+                        <div class="mod-filter-row" title="Filter results to the same rarity as this item (Normal or Magic).">
+                            <input type="checkbox" @bind="ctx.MatchRarity" class="mod-filter-check" />
+                            <span class="mod-filter-text @(ctx.MatchRarity ? "" : "mod-filter-disabled")">Match Rarity</span>
+                        </div>
+                        <div class="mod-filter-row" title="Filter results to the exact base type (e.g. Obliterator Bow).">
+                            <input type="checkbox" @bind="ctx.MatchBaseType" class="mod-filter-check" />
+                            <span class="mod-filter-text @(ctx.MatchBaseType ? "" : "mod-filter-disabled")">Match Base Type</span>
+                        </div>
+                    </div>
+
+                    @if (ctx.ModFilters.Count > 0)
+                    {
+                        <div class="pc-section">
+                            <div class="pc-criteria-label">Mod Filters</div>
+                            @foreach (var filter in ctx.ModFilters)
+                            {
+                                var isResolved = !string.IsNullOrEmpty(filter.StatId);
+                                <div class="mod-filter-row @(isResolved ? "" : "mod-filter-unresolved")">
+                                    <input type="checkbox" @bind="filter.Enabled" class="mod-filter-check"
+                                           disabled="@(!isResolved)" />
+                                    <span class="mod-filter-text @(filter.Enabled && isResolved ? "" : "mod-filter-disabled")">@filter.ModText</span>
+                                    @if (isResolved && filter.Value.HasValue)
+                                    {
+                                        <button type="button"
+                                                class="mod-filter-operator"
+                                                disabled="@(!filter.Enabled)"
+                                                title="Cycle mod comparison"
+                                                @onclick="() => CycleModFilterOperator(filter)">
+                                            @OperatorLabel(filter.Operator)
+                                        </button>
+                                        <input type="number" @bind="filter.Value" class="mod-filter-value" step="1" />
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <div class="pc-section pc-search-section">
+                        <button class="pc-search-btn" @onclick="OnSearch" disabled="@_isSearching">
+                            @if (_isSearching)
+                            {
+                                <div class="loading-spinner loading-spinner-sm"></div>
+                                <span>Searching...</span>
+                            }
+                            else
+                            {
+                                <span>Search</span>
+                            }
+                        </button>
+                    </div>
+                </div>
+                }
+
+                @if (IsSimpleItem(ctx) && ctx.Item.Rarity != ItemRarity.Currency)
+                {
+                    @if (HasThresholdedStats(ctx))
+                    {
+                        <div class="pc-section pc-threshold-section">
+                            <div class="pc-threshold-header">
+                                <span class="pc-criteria-label">Stat Threshold</span>
+                                <span class="pc-threshold-value">@_statThreshold%</span>
+                            </div>
+                            <input type="range"
+                                   min="50"
+                                   max="100"
+                                   step="5"
+                                   value="@_statThreshold"
+                                   @onchange="OnThresholdChanged"
+                                   class="pc-threshold-range"
+                                   title="Recalculate filter minimums and search again" />
+                            <div class="pc-threshold-ticks">
+                                <span>50%</span>
+                                <span>100%</span>
+                            </div>
+                        </div>
+                    }
+
+                    <div class="pc-section pc-search-section">
+                        <button class="pc-search-btn" @onclick="OnSearch" disabled="@_isSearching">
+                            @if (_isSearching)
+                            {
+                                <div class="loading-spinner loading-spinner-sm"></div>
+                                <span>Searching...</span>
+                            }
+                            else
+                            {
+                                <span>Search</span>
+                            }
+                        </button>
+                    </div>
+                }
+
+                @if (ctx.Item.Rarity != ItemRarity.Currency)
+                {
+                <div class="pc-col-results @(IsSimpleItem(ctx) ? "pc-col-results-full" : "")">
+                    @if (OverlayState.CurrentResult?.Error is not null)
+                    {
+                        <div class="pc-section">
+                            <div class="text-red-400 text-sm">@OverlayState.CurrentResult.Error</div>
+                        </div>
+                    }
+                    else if (OverlayState.CurrentResult is { IsLoading: false, Error: null } result)
+                    {
+                        <div class="pc-section">
+                            <div class="pc-criteria-label">
+                                @if (result.TradeUrl is not null)
+                                {
+                                    <a href="@result.TradeUrl" target="_blank" class="pc-trade-link">Prices (@result.TotalResultCount found)</a>
+                                }
+                                else
+                                {
+                                    <span>Prices</span>
+                                    <span class="text-zinc-500 font-normal">(@result.TotalResultCount found)</span>
+                                }
+                                <span class="confidence-badge confidence-@(result.Confidence.ToString().ToLowerInvariant())">@result.Confidence</span>
+                            </div>
+                            @if (result.Groups.Count == 0)
+                            {
+                                <div class="text-zinc-400 text-sm">No listings found.</div>
+                            }
+                            else
+                            {
+                                @foreach (var group in result.Groups)
+                                {
+                                    <div class="price-row">
+                                        <span class="pc-price">
+                                            @if (result.TradeUrl is not null)
+                                            {
+                                                <a href="@result.TradeUrl" target="_blank" class="pc-trade-link font-semibold pc-price-amount">@group.Price.Amount</a>
+                                            }
+                                            else
+                                            {
+                                                <span class="text-amber-500 font-semibold pc-price-amount">@group.Price.Amount</span>
+                                            }
+                                            @{ var groupIcon = GetCurrencyIcon(group.Price.Currency); }
+                                            @if (groupIcon is not null)
+                                            {
+                                                <img src="@groupIcon" class="pc-currency-icon" alt="@group.Price.Currency" title="@group.Price.Currency" />
+                                            }
+                                            else
+                                            {
+                                                <span class="text-zinc-400 text-xs">@group.Price.Currency</span>
+                                            }
+                                        </span>
+                                        <span class="text-zinc-400 text-sm">x@(group.Count)</span>
+                                    </div>
+                                }
+                            }
+                        </div>
+
+                        @if (result.Listings.Count > 0 && !IsSimpleItem(ctx))
+                        {
+                            <div class="pc-section">
+                                <div class="pc-criteria-label">Listings</div>
+                                <div class="pc-listings">
+                                    @foreach (var listing in result.Listings)
+                                    {
+                                        <div class="pc-listing-row">
+                                            <span class="pc-price">
+                                                @if (result.TradeUrl is not null)
+                                                {
+                                                    <a href="@result.TradeUrl" target="_blank" class="pc-trade-link pc-price-amount">@listing.Price.Amount</a>
+                                                }
+                                                else
+                                                {
+                                                    <span class="text-amber-500 pc-price-amount">@listing.Price.Amount</span>
+                                                }
+                                                @{ var listIcon = GetCurrencyIcon(listing.Price.Currency); }
+                                                @if (listIcon is not null)
+                                                {
+                                                    <img src="@listIcon" class="pc-currency-icon" alt="@listing.Price.Currency" title="@listing.Price.Currency" />
+                                                }
+                                                else
+                                                {
+                                                    <span class="text-zinc-400 text-xs">@listing.Price.Currency</span>
+                                                }
+                                            </span>
+                                            <span class="text-zinc-400 text-xs">@(listing.AccountName ?? "?")</span>
+                                            @if (listing.Listed is not null)
+                                            {
+                                                <span class="text-zinc-500 text-xs">@FormatListed(listing.Listed)</span>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    }
+                    else if (_isSearching)
+                    {
+                        <div class="pc-section pc-results-placeholder">
+                            <div class="flex items-center justify-center p-3">
+                                <div class="loading-spinner loading-spinner-sm"></div>
+                                <span class="text-zinc-500 text-sm ml-2">Searching...</span>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="pc-section pc-results-placeholder">
+                            <span class="text-zinc-500 text-sm">Results will appear here</span>
+                        </div>
+                    }
+                </div>
+                }
+
+            </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    private const string StatThresholdKey = "StatThreshold";
+    private bool _isSearching;
+    private PriceCheckContext? _lastAutoSearchedContext;
+    private CancellationTokenSource? _searchCts;
+    private ScoredCurrency? _currencyTrend;
+    private int _statThreshold = 90;
+    private bool _disposed;
+    private double _lastContentHeight;
+    private double _lastContentWidth;
+
+    private static bool IsSimpleItem(PriceCheckContext ctx) =>
+        ctx.Item.Rarity is ItemRarity.Currency or ItemRarity.Gem or ItemRarity.DivinationCard
+        || ctx.Item.MapTier.HasValue;
+
+    protected override Task OnInitializedAsync()
+    {
+        OverlayState.StateChanged += OnStateChanged;
+        CurrencyDisplay.OnChanged += OnStateChanged;
+        _ = LoadInitialSettingsAsync();
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadInitialSettingsAsync()
+    {
+        await LoadStatThresholdAsync();
+        if (!_disposed)
+            await InvokeAsync(StateHasChanged);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!OverlayState.IsVisible)
+            return;
+
+        var targetWidth = OverlayState.CurrentContext?.Item.Rarity == ItemRarity.Currency ? 360 : 600;
+        if (Math.Abs(targetWidth - _lastContentWidth) > 0.5)
+        {
+            _lastContentWidth = targetWidth;
+            WindowService.ResizeWidth(targetWidth);
+        }
+
+        var height = await JS.InvokeAsync<double>("getContentHeight");
+        if (height > 0 && Math.Abs(height - _lastContentHeight) > 1)
+        {
+            _lastContentHeight = height;
+            WindowService.ResizeHeight(height);
+        }
+    }
+
+    private void OnStateChanged()
+    {
+        if (_disposed) return;
+
+        InvokeAsync(async () =>
+        {
+            if (_disposed) return;
+            _lastContentHeight = 0;
+            _lastContentWidth = 0;
+
+            var ctx = OverlayState.CurrentContext;
+            if (ctx is null)
+            {
+                _searchCts?.Cancel();
+                _lastAutoSearchedContext = null;
+                StateHasChanged();
+                return;
+            }
+
+            if (!ReferenceEquals(ctx, _lastAutoSearchedContext))
+            {
+                _searchCts?.Cancel();
+                StateHasChanged();
+
+                _lastAutoSearchedContext = ctx;
+                _currencyTrend = null;
+                UpdateDivineRateFromEstimate(ctx.Estimate);
+
+                if (!IsSimpleItem(ctx))
+                    await OnSearch();
+
+                if (ctx.Item.Rarity == ItemRarity.Currency)
+                    await LoadCurrencyTrend(ctx);
+            }
+            else
+            {
+                StateHasChanged();
+            }
+        });
+    }
+
+    private async Task LoadStatThresholdAsync()
+    {
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await db.Database.EnsureCreatedAsync();
+            var setting = await db.Settings
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Key == StatThresholdKey);
+
+            if (setting is not null && int.TryParse(setting.Value, out var value))
+                _statThreshold = Math.Clamp(value, 50, 100);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogDebug(ex, "Failed to load price check stat threshold");
+        }
+    }
+
+    private async Task SaveStatThresholdAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Database.EnsureCreatedAsync();
+        var setting = await db.Settings.FirstOrDefaultAsync(s => s.Key == StatThresholdKey);
+        if (setting is not null)
+            setting.Value = _statThreshold.ToString();
+        else
+            db.Settings.Add(new Sift.Data.Entities.SettingEntity { Key = StatThresholdKey, Value = _statThreshold.ToString() });
+        await db.SaveChangesAsync();
+    }
+
+    private async Task OnThresholdChanged(ChangeEventArgs e)
+    {
+        if (!int.TryParse(e.Value?.ToString(), out var value))
+            return;
+
+        value = Math.Clamp(value, 50, 100);
+        if (value == _statThreshold)
+            return;
+
+        _statThreshold = value;
+        await SaveStatThresholdAsync();
+
+        var ctx = OverlayState.CurrentContext;
+        if (ctx is null)
+            return;
+
+        ApplyStatThreshold(ctx);
+        await OnSearch();
+    }
+
+    private void ApplyStatThreshold(PriceCheckContext ctx)
+    {
+        var threshold = _statThreshold / 100.0;
+
+        foreach (var filter in ctx.ModFilters)
+        {
+            if (string.IsNullOrEmpty(filter.StatId))
+                continue;
+
+            var resolved = StatDataService.ResolveModText(filter.ModText);
+            if (resolved?.Value.HasValue == true && filter.UsesStatThreshold)
+                filter.Value = Math.Floor(resolved.Value.Value * threshold);
+        }
+
+        ctx.ArmourMin = ApplyThreshold(ctx.Item.Armour, threshold);
+        ctx.EvasionMin = ApplyThreshold(ctx.Item.Evasion, threshold);
+        ctx.EnergyShieldMin = ApplyThreshold(ctx.Item.EnergyShield, threshold);
+    }
+
+    private static int? ApplyThreshold(int? value, double threshold) =>
+        value.HasValue ? (int)Math.Floor(value.Value * threshold) : null;
+
+    private static void CycleItemLevelOperator(PriceCheckContext ctx) =>
+        ctx.ItemLevelOperator = NextOperator(ctx.ItemLevelOperator);
+
+    private static void CycleArmourOperator(PriceCheckContext ctx) =>
+        ctx.ArmourOperator = NextOperator(ctx.ArmourOperator);
+
+    private static void CycleEvasionOperator(PriceCheckContext ctx) =>
+        ctx.EvasionOperator = NextOperator(ctx.EvasionOperator);
+
+    private static void CycleEnergyShieldOperator(PriceCheckContext ctx) =>
+        ctx.EnergyShieldOperator = NextOperator(ctx.EnergyShieldOperator);
+
+    private static void CycleSocketsOperator(PriceCheckContext ctx) =>
+        ctx.SocketsOperator = NextOperator(ctx.SocketsOperator);
+
+    private static void CycleModFilterOperator(ModFilterEntry filter) =>
+        filter.Operator = NextOperator(filter.Operator);
+
+    private static FilterOperator NextOperator(FilterOperator op) => op switch
+    {
+        FilterOperator.Min => FilterOperator.Max,
+        FilterOperator.Max => FilterOperator.Exact,
+        _ => FilterOperator.Min
+    };
+
+    private static string OperatorLabel(FilterOperator op) => op switch
+    {
+        FilterOperator.Max => "<=",
+        FilterOperator.Exact => "=",
+        _ => ">="
+    };
+
+    private static bool HasThresholdedStats(PriceCheckContext ctx) =>
+        ctx.ArmourMin.HasValue
+        || ctx.EvasionMin.HasValue
+        || ctx.EnergyShieldMin.HasValue
+        || ctx.ModFilters.Any(f => !string.IsNullOrEmpty(f.StatId) && f.Value.HasValue && f.UsesStatThreshold);
+
+    private async Task LoadCurrencyTrend(PriceCheckContext ctx)
+    {
+        try
+        {
+            var scored = await TrendAdvisor.GetScoredCurrenciesAsync(ctx.League);
+            var name = ctx.Item.Name;
+            var typeLine = ctx.Item.TypeLine;
+
+            _currencyTrend = scored.FirstOrDefault(s =>
+                    s.Trend.CurrencyName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                ?? scored.FirstOrDefault(s =>
+                    s.Trend.CurrencyName.Equals(typeLine, StringComparison.OrdinalIgnoreCase))
+                ?? scored.FirstOrDefault(s =>
+                    s.Trend.CurrencyName.Contains(name, StringComparison.OrdinalIgnoreCase)
+                    || name.Contains(s.Trend.CurrencyName, StringComparison.OrdinalIgnoreCase));
+
+            if (!_disposed && ReferenceEquals(OverlayState.CurrentContext, ctx))
+                StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to load currency trend for {Name}", ctx.Item.Name);
+        }
+    }
+
+    private void OnClose()
+    {
+        OverlayState.Hide();
+    }
+
+    private async Task OnSearch()
+    {
+        var ctx = OverlayState.CurrentContext;
+        if (ctx is null) return;
+
+        _searchCts?.Cancel();
+        var cts = _searchCts = new CancellationTokenSource();
+
+        _isSearching = true;
+        OverlayState.ClearPriceCheckResult();
+        StateHasChanged();
+        try
+        {
+            var result = await PriceCheckService.SearchAsync(ctx, cancellationToken: cts.Token);
+            if (cts.Token.IsCancellationRequested) return;
+            OverlayState.ShowPriceCheck(result);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (_searchCts == cts && !_disposed)
+            {
+                _isSearching = false;
+                StateHasChanged();
+            }
+        }
+    }
+
+    private readonly record struct EstimateDisplay(string Amount, string CurrencyName, string Fallback);
+
+    private EstimateDisplay EstimateDisplayFor(PriceEstimate estimate)
+    {
+        if (CurrencyDisplay.IsDivinePrimary)
+        {
+            if (estimate.DivineValue is > 0)
+                return new EstimateDisplay(FormatCost((decimal)estimate.DivineValue.Value), "Divine Orb", "div");
+
+            if (CurrencyDisplay.DivinePrice > 0)
+                return new EstimateDisplay(FormatCost((decimal)estimate.ChaosValue / CurrencyDisplay.DivinePrice), "Divine Orb", "div");
+        }
+
+        if (estimate.ChaosValue is > 0 and < 1)
+            return new EstimateDisplay($"{(int)Math.Round(1.0 / estimate.ChaosValue)}:1", "Chaos Orb", "c");
+
+        return new EstimateDisplay(FormatCost((decimal)estimate.ChaosValue), "Chaos Orb", "c");
+    }
+
+    private void UpdateDivineRateFromEstimate(PriceEstimate? estimate)
+    {
+        if (estimate?.DivineValue is not > 0 || estimate.ChaosValue <= 0)
+            return;
+
+        var chaosPerDivine = (decimal)(estimate.ChaosValue / estimate.DivineValue.Value);
+        CurrencyDisplay.UpdateDivinePrice(chaosPerDivine);
+    }
+
+    private static string FormatCost(decimal cost)
+    {
+        if (cost >= decimal.MaxValue / 2) return "---";
+        if (cost >= 1_000_000) return $"{cost / 1_000_000:F1}M";
+        if (cost >= 1000) return $"{cost / 1000:F1}k";
+        if (cost >= 1) return $"{cost:F0}";
+        if (cost >= 0.01m) return $"{cost:F2}";
+        return cost > 0 ? "<0.01" : "0";
+    }
+
+    private static RenderFragment CurrencyLabel(string currencyName, string fallback, string? cssClass = null) => builder =>
+    {
+        var file = currencyName.Contains("Divine", StringComparison.OrdinalIgnoreCase) ? "divine" : "chaos";
+        builder.OpenElement(0, "img");
+        builder.AddAttribute(1, "src", $"_content/Sift.UI/img/{file}.png");
+        builder.AddAttribute(2, "class", cssClass ?? "pc-estimate-currency-icon");
+        builder.AddAttribute(3, "alt", fallback);
+        builder.CloseElement();
+    };
+
+    private static readonly HashSet<string> LocalIconIds = new() { "exalted", "chaos", "divine", "annul" };
+
+    private string? GetCurrencyIcon(string currencyId)
+    {
+        if (LocalIconIds.Contains(currencyId))
+            return $"_content/Sift.UI/img/{currencyId}.png";
+        var path = StatDataService.GetCurrencyImageUrl(currencyId);
+        if (path is null) return null;
+        if (path.StartsWith('/'))
+            return $"https://web.poecdn.com{path}";
+        return path;
+    }
+
+    private static string GetRarityClass(ItemRarity? rarity) => rarity switch
+    {
+        ItemRarity.Unique => "rarity-unique",
+        ItemRarity.Rare => "rarity-rare",
+        ItemRarity.Magic => "rarity-magic",
+        ItemRarity.Currency => "rarity-currency",
+        ItemRarity.Gem => "rarity-gem",
+        ItemRarity.DivinationCard => "rarity-divcard",
+        _ => ""
+    };
+
+    private static string GetRankClass(int rank) => rank switch
+    {
+        1 => "base-rank-1",
+        2 => "base-rank-2",
+        3 => "base-rank-3",
+        _ => "base-rank-low"
+    };
+
+    private static string SparklineFillPoints(double[] data) =>
+        $"0,16 {SparklinePoints(data)} 42,16";
+
+    private static string SparklinePoints(double[] data)
+    {
+        var min = data.Min();
+        var max = data.Max();
+        var range = max - min;
+        if (range == 0) range = 1;
+
+        var step = 42.0 / (data.Length - 1);
+        var points = new string[data.Length];
+        for (var i = 0; i < data.Length; i++)
+        {
+            var x = i * step;
+            var y = 15 - (data[i] - min) / range * 14 + 0.5;
+            points[i] = FormattableString.Invariant($"{x:F1},{y:F1}");
+        }
+        return string.Join(" ", points);
+    }
+
+    private static string FormatListed(string indexed)
+    {
+        if (DateTimeOffset.TryParse(indexed, out var dt))
+        {
+            var ago = DateTimeOffset.UtcNow - dt;
+            if (ago.TotalMinutes < 60) return $"{(int)ago.TotalMinutes}m ago";
+            if (ago.TotalHours < 24) return $"{(int)ago.TotalHours}h ago";
+            return $"{(int)ago.TotalDays}d ago";
+        }
+        return indexed;
+    }
+
+    private static string TrendSignalClass(TrendSignal signal) => signal switch
+    {
+        TrendSignal.StrongBuy => "text-green-400",
+        TrendSignal.Buy => "text-green-300",
+        TrendSignal.Hold => "text-zinc-400",
+        TrendSignal.Sell => "text-red-300",
+        TrendSignal.StrongSell => "text-red-400",
+        _ => "text-zinc-400"
+    };
+
+    private static string TrendSignalLabel(TrendSignal signal) => signal switch
+    {
+        TrendSignal.StrongBuy => "Strong Buy",
+        TrendSignal.Buy => "Buy",
+        TrendSignal.Hold => "Hold",
+        TrendSignal.Sell => "Sell",
+        TrendSignal.StrongSell => "Strong Sell",
+        _ => "—"
+    };
+
+    private static string TrendSparkline(double[] data)
+    {
+        if (data.Length < 2) return "";
+        var min = data.Min();
+        var max = data.Max();
+        var range = max - min;
+        if (range < 0.001) range = 1;
+
+        var points = new string[data.Length];
+        for (var i = 0; i < data.Length; i++)
+        {
+            var x = 48.0 * i / (data.Length - 1);
+            var y = 15.0 - 13.0 * (data[i] - min) / range + 0.5;
+            points[i] = FormattableString.Invariant($"{x:F1},{y:F1}");
+        }
+        return string.Join(" ", points);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        OverlayState.StateChanged -= OnStateChanged;
+        CurrencyDisplay.OnChanged -= OnStateChanged;
+    }
+}

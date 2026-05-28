@@ -1,0 +1,147 @@
+@using Sift.Core.Interfaces
+@implements IDisposable
+@inject IGggRateLimiter RateLimiter
+
+<div class="rl-panel-section">
+    <div class="rl-panel-title">API Status</div>
+    @if (_ruleStatuses.Count == 0)
+    {
+        <div class="rl-empty">No activity</div>
+    }
+    else
+    {
+        @foreach (var rule in _ruleStatuses.Values.OrderBy(r => r.FriendlyLabel))
+        {
+            var pct = rule.Limit > 0 ? Math.Min(100, (int)(100.0 * rule.Used / rule.Limit)) : 0;
+            var colorClass = rule.IsThrottled || pct > 90 ? "rl-red"
+                : pct >= 60 ? "rl-yellow"
+                : "rl-green";
+            var isThrottled = rule.IsThrottled || (rule.BlockedUntil.HasValue && rule.BlockedUntil.Value > DateTimeOffset.UtcNow);
+            var barClass = isThrottled ? $"rl-bar-fill {colorClass} rl-bar--throttled" : $"rl-bar-fill {colorClass}";
+
+            <div class="rl-rule">
+                <div class="rl-label">
+                    @rule.FriendlyLabel
+                    <span class="rl-ratio">
+                        @if (isThrottled && _countdowns.TryGetValue(rule.RequestContext, out var secs) && secs > 0)
+                        {
+                            <span class="rl-wait">WAIT @(secs)s</span>
+                        }
+                        else
+                        {
+                            <text>@(rule.Used)/@(rule.Limit)</text>
+                        }
+                    </span>
+                </div>
+                <div class="rl-bar">
+                    <div class="@barClass" style="width:@(pct)%"></div>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private Dictionary<string, RuleRateLimitStatus> _ruleStatuses = new();
+    private Dictionary<string, int> _countdowns = new();
+    private Timer? _countdownTimer;
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        foreach (var kvp in RateLimiter.RuleStatuses)
+            _ruleStatuses[kvp.Key] = kvp.Value;
+
+        RateLimiter.RuleStatusChanged += OnRuleStatusChanged;
+        if (_ruleStatuses.Count > 0)
+            EnsureCountdownTimer();
+    }
+
+    private void OnRuleStatusChanged(RuleRateLimitStatus status)
+    {
+        try
+        {
+            _ = InvokeAsync(() => ApplyRuleStatus(status));
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void ApplyRuleStatus(RuleRateLimitStatus status)
+    {
+        if (_disposed) return;
+
+        _ruleStatuses[status.RequestContext] = status;
+
+        if (status.IsThrottled && status.BlockedUntil.HasValue)
+        {
+            _countdowns[status.RequestContext] = (int)Math.Ceiling((status.BlockedUntil.Value - DateTimeOffset.UtcNow).TotalSeconds);
+        }
+        else
+        {
+            _countdowns.Remove(status.RequestContext);
+        }
+
+        EnsureCountdownTimer();
+        StateHasChanged();
+    }
+
+    private void EnsureCountdownTimer()
+    {
+        _countdownTimer ??= new Timer(OnCountdownTick, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    }
+
+    private void OnCountdownTick(object? state)
+    {
+        try
+        {
+            _ = InvokeAsync(UpdateCountdowns);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void UpdateCountdowns()
+    {
+        if (_disposed) return;
+
+        _ruleStatuses = RateLimiter.RuleStatuses.ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+
+        var keysToRemove = new List<string>();
+        foreach (var key in _countdowns.Keys.ToList())
+        {
+            if (_ruleStatuses.TryGetValue(key, out var rule) && rule.BlockedUntil.HasValue)
+            {
+                var remaining = (int)Math.Ceiling((rule.BlockedUntil.Value - DateTimeOffset.UtcNow).TotalSeconds);
+                if (remaining <= 0)
+                    keysToRemove.Add(key);
+                else
+                    _countdowns[key] = remaining;
+            }
+            else
+            {
+                keysToRemove.Add(key);
+            }
+        }
+
+        foreach (var key in keysToRemove)
+            _countdowns.Remove(key);
+
+        if (_countdowns.Count == 0 && _ruleStatuses.Count == 0)
+        {
+            _countdownTimer?.Dispose();
+            _countdownTimer = null;
+        }
+
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _countdownTimer?.Dispose();
+        RateLimiter.RuleStatusChanged -= OnRuleStatusChanged;
+    }
+}

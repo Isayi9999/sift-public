@@ -1,0 +1,1372 @@
+@page "/xp"
+@namespace Sift.UI.Pages
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+@using Sift.Data.Entities
+@inject IXpTrackingService XpTracking
+@inject ICharacterApiClient CharacterApi
+@inject IOAuthService OAuth
+@inject IDbContextFactory<SiftDbContext> DbFactory
+@inject ICurrencyValueService CurrencyValues
+@inject IMemoryReaderSettingsService MemoryReaderSettings
+@implements IDisposable
+
+<div class="xp-page">
+    <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem">
+        <h1 class="text-2xl font-bold text-zinc-100" style="margin:0">Live Tracking</h1>
+        @if (!OAuth.IsAuthorizedForCharacters)
+        {
+            <span class="auth-badge auth-badge-warn" title="Connect via Authorization page to enable XP tracking">Not authorized</span>
+        }
+    </div>
+
+    @if (!_memoryReadingEnabled)
+    {
+        <div class="xp-empty-state">
+            <div class="xp-empty-title">Memory reading disabled</div>
+            <div class="xp-empty-hint">Enable memory reading on the Authorization page to use live tracking.</div>
+        </div>
+    }
+    else if (!OAuth.IsAuthorizedForCharacters)
+    {
+        <div class="xp-empty-state">
+            <div class="xp-empty-icon">&#128274;</div>
+            <div class="xp-empty-title">Character access required</div>
+            <div class="xp-empty-hint">Connect your account on the <strong>Authorization</strong> page to enable XP tracking</div>
+        </div>
+    }
+    else if (_loadingCharacters)
+    {
+        <div class="xp-empty-state">
+            <div class="loading-spinner"></div>
+            <div class="xp-empty-hint">Loading characters...</div>
+        </div>
+    }
+    else
+    {
+        <div class="xp-controls">
+            <select class="xp-char-select" @bind="SelectedCharacter" disabled="@XpTracking.IsTracking">
+                <option value="">Select character...</option>
+                @foreach (var c in _characters)
+                {
+                    <option value="@c.Name">@c.Name — Lv @c.Level @c.Class (@c.League)</option>
+                }
+            </select>
+
+            <input class="xp-session-name-input"
+                   value="@_sessionLabel"
+                   @oninput="OnSessionLabelInput"
+                   @onchange="OnSessionLabelChanged"
+                   maxlength="120"
+                   placeholder="Session name"
+                   title="Label this tracking session" />
+
+            @if (XpTracking.IsTracking)
+            {
+                <button class="xp-btn xp-btn-secondary" @onclick="StartNewSession" disabled="@_startingNewSession">New Session</button>
+                <button class="xp-btn xp-btn-stop" @onclick="StopTracking">Stop</button>
+                @if (XpTracking.IsGameConnected)
+                {
+                    <span class="auth-badge" style="background:#22c55e;color:#fff" title="Reading XP from PoE2 process memory">Connected</span>
+                }
+                else
+                {
+                    <span class="auth-badge auth-badge-warn" title="PoE2 process not found — XP updates paused">Waiting for PoE2...</span>
+                }
+            }
+            else
+            {
+                <button class="xp-btn xp-btn-start" @onclick="StartTracking"
+                        disabled="@(string.IsNullOrEmpty(_selectedCharacter))">Start Tracking</button>
+            }
+
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <span class="text-sm" style="color:#ef4444">@_error</span>
+            }
+        </div>
+
+        @if (XpTracking.CurrentSession is { } session)
+        {
+            var sessionXpPerHour = ComputeSessionXpPerHour(session);
+            var mappingXpPerHour = ComputeMappingXpPerHour(session.SessionStart) ?? session.MappingXpPerHour;
+            var adjMapping = ComputeAdjustedMappingXpPerHour(session.SessionStart);
+            var etaToLevel = ComputeEtaToLevel(session, sessionXpPerHour);
+            <div class="xp-stats-grid xp-stats-compact">
+                <div class="xp-stat-card">
+                    <div class="xp-stat-label">XP/hr (total)</div>
+                    <div class="xp-stat-value xp-stat-primary">@FormatXp(sessionXpPerHour)</div>
+                </div>
+                <div class="xp-stat-card">
+                    <div class="xp-stat-label">XP/hr (mapping)</div>
+                    <div class="xp-stat-value xp-stat-primary">@FormatXp(mappingXpPerHour)</div>
+                    @if (adjMapping is { } adj && Math.Abs(adj - mappingXpPerHour) > 1)
+                    {
+                        <div style="font-size:0.7rem;color:#71717a">adj: @FormatXp(adj)</div>
+                    }
+                </div>
+                <div class="xp-stat-card">
+                    <div class="xp-stat-label">Session XP</div>
+                    <div class="xp-stat-value @(session.XpGainedThisSession < 0 ? "xp-stat-death" : "")">@(session.XpGainedThisSession >= 0 ? "+" : "")@FormatXp(session.XpGainedThisSession)</div>
+                </div>
+                <div class="xp-stat-card">
+                    <div class="xp-stat-label">Level</div>
+                    <div class="xp-stat-value">@session.Level <span class="xp-stat-sub">(@session.PercentToNextLevel.ToString("F1")%)</span></div>
+                </div>
+                <div class="xp-stat-card">
+                    <div class="xp-stat-label">Deaths</div>
+                    <div class="xp-stat-value @(session.Deaths > 0 ? "xp-stat-death" : "")">@session.Deaths</div>
+                </div>
+                <div class="xp-stat-card">
+                    <div class="xp-stat-label">Time</div>
+                    <div class="xp-stat-value">@FormatDuration(session.Elapsed)</div>
+                </div>
+                <div class="xp-stat-card">
+                    <div class="xp-stat-label">ETA to Level</div>
+                    <div class="xp-stat-value">@(etaToLevel.HasValue ? FormatDuration(etaToLevel.Value) : "--")</div>
+                </div>
+            </div>
+
+            @if (session.Level < 100)
+            {
+                <div class="xp-level-bar-container">
+                    <div class="xp-level-bar">
+                        <div class="xp-level-bar-fill" style="width:@(session.PercentToNextLevel.ToString("F2", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                    </div>
+                    <div class="xp-level-bar-label">
+                        Level @session.Level &rarr; @(session.Level + 1)
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="xp-level-bar-container">
+                    <div class="xp-level-bar">
+                        <div class="xp-level-bar-fill" style="width:100%"></div>
+                    </div>
+                    <div class="xp-level-bar-label">Max Level</div>
+                </div>
+            }
+        }
+
+        @if (XpTracking.CurrentZone is { } curZone)
+        {
+            <div class="xp-current-zone @(ZoneClassifier.IsTownOrHideout(curZone) ? "xp-current-zone-town" : "")">
+                <span class="xp-current-zone-label">@(ZoneClassifier.IsTownOrHideout(curZone) ? "In Town:" : "Current Zone:")</span>
+                <span class="xp-current-zone-name">@FormatZoneName(curZone)</span>
+                @if (XpTracking.CurrentAreaLevel > 0 && !ZoneClassifier.IsTownOrHideout(curZone))
+                {
+                    <span class="xp-current-zone-level">Lvl @XpTracking.CurrentAreaLevel</span>
+                }
+                @if (MapCompletionUiEnabled && XpTracking.CurrentMapCompleted && !ZoneClassifier.IsTownOrHideout(curZone))
+                {
+                    <span class="xp-map-completed-badge">Completed</span>
+                }
+                @if (GetCurrentZoneTier(curZone) is { } zoneTier)
+                {
+                    <span class="xp-tier-badge xp-tier-@GetTierCssKey(zoneTier)" style="margin-left:0.35rem">@FormatTier(zoneTier)</span>
+                }
+            </div>
+
+            @if (MapCompletionUiEnabled && _mapCompletedAlertZone is { } completedZone)
+            {
+                <div class="xp-map-completed-alert">
+                    <span class="xp-map-completed-alert-title">Map Completed</span>
+                    <span>@FormatZoneName(completedZone)</span>
+                </div>
+            }
+
+            @if (!_hideMapStats && XpTracking.CurrentMapMods is { Count: > 0 } mods)
+            {
+                var displayMods = GetDisplayMods(mods).ToList();
+                @if (displayMods.Count > 0)
+                {
+                    <div class="xp-current-mods">
+                        @foreach (var mod in displayMods)
+                        {
+                            <span class="xp-mod-tag @GetModTagClass(mod)">@FormatModName(mod.ModName)@FormatModValue(mod)</span>
+                        }
+                    </div>
+                }
+            }
+        }
+
+        @if (_mapRuns.Count > 0 || _hideoutVisits > 0)
+        {
+            <div class="xp-zone-stats">
+                <div class="xp-zone-stats-header xp-activity-header">
+                    <span>Activity</span>
+                    <div class="xp-activity-tools">
+                        <label class="xp-checkbox-toggle" title="Hide current map and activity modifier chips">
+                            <input type="checkbox" @bind="_hideMapStats" @bind:after="OnHideMapStatsChanged" />
+                            <span>Hide map stats</span>
+                        </label>
+                        @if (_mapRuns.Count > ActivityPageSize)
+                        {
+                            <span class="xp-page-count">@FormatActivityPageRange()</span>
+                            <button class="xp-page-btn" disabled="@(_activityPage == 0)" @onclick="PreviousActivityPage" title="Newer activity">&#8249;</button>
+                            <button class="xp-page-btn" disabled="@(_activityPage >= GetActivityPageCount() - 1)" @onclick="NextActivityPage" title="Older activity">&#8250;</button>
+                        }
+                        <span class="xp-filter-pill @(_showHideout ? "xp-filter-pill-active" : "")"
+                              @onclick="() => _showHideout = !_showHideout">Towns</span>
+                    </div>
+                </div>
+                <div class="xp-zone-scroll">
+                <table class="xp-zone-table">
+                    <thead>
+                            <tr>
+                                <th>Zone</th>
+                                <th>Lvl</th>
+                                @if (MapCompletionUiEnabled)
+                                {
+                                    <th>Done</th>
+                                }
+                                <th>Tier</th>
+                                <th>Time</th>
+                                <th>XP/hr</th>
+                            <th>XP Gained</th>
+                            <th>Loot</th>
+                            <th>Entries</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @{
+                            var total = _mapRuns.Count;
+                            var sortedByXp = _mapRuns.OrderByDescending(x => x.XpPerHour).ToList();
+                            var pageRuns = GetActivityPageRuns().ToList();
+                        }
+                        @foreach (var r in pageRuns)
+                        {
+                            var rank = sortedByXp.IndexOf(r);
+                            var tier = AssignSessionTier(rank, total);
+                            var hasJuice = r.JuiceScore > 0;
+                            var runKey = $"{r.ZoneName}_{r.InstanceId}_{r.FirstEnteredAt.Ticks}";
+                            var isExpanded = _expandedRun == runKey;
+                            var displayMods = GetDisplayMods(r.Mods).ToList();
+                            var lootDeltas = GetDisplayDeltas(r).ToList();
+                            var hasLootChaosValue = TryCalculateLootChaosValue(lootDeltas, out var lootChaosValue, out var lootUnpricedCount);
+                            var hasDetails = (!_hideMapStats && displayMods.Count > 0) || lootDeltas.Count > 0;
+                            <tr @key="@($"{runKey}_row")" class="xp-zone-row" @onclick="() => { if (hasDetails) ToggleExpand(runKey); }">
+                                <td>
+                                    @if (hasDetails)
+                                    {
+                                        <span class="xp-expand-arrow @(isExpanded ? "xp-expand-open" : "")">&#9656;</span>
+                                    }
+                                    @FormatZoneName(r.ZoneName)
+                                    <span class="text-xs" style="color:#52525b;margin-left:0.35rem">@r.FirstEnteredAt.ToLocalTime().ToString("HH:mm")</span>
+                                </td>
+                                <td>@r.AreaLevel</td>
+                                @if (MapCompletionUiEnabled)
+                                {
+                                    <td>
+                                        @if (r.Completed)
+                                        {
+                                            <span class="xp-run-completed" title="Main map objective completed">Done</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="xp-run-incomplete" title="Main map objective not detected yet">--</span>
+                                        }
+                                    </td>
+                                }
+                                <td title="@(hasJuice ? $"Juice: {FormatMultiplier(r.JuiceMultiplier)}" : "")">
+                                    <span class="xp-tier-badge xp-tier-@GetTierCssKey(tier)">@FormatTier(tier)</span>
+                                </td>
+                                <td style="color:#a1a1aa">@FormatDuration(TimeSpan.FromSeconds(r.TotalSeconds))</td>
+                                <td>
+                                    <div class="xp-stat-primary">@FormatXp(r.XpPerHour)</div>
+                                    @if (hasJuice || HasXpPenalty(r))
+                                    {
+                                        <div class="xp-run-factors" title="@FormatXpDetailTitle(r)">
+                                            @if (hasJuice)
+                                            {
+                                                <span>juice: @FormatMultiplier(r.JuiceMultiplier)</span>
+                                            }
+                                            @if (hasJuice && HasXpPenalty(r))
+                                            {
+                                                <span> · </span>
+                                            }
+                                            @if (HasXpPenalty(r))
+                                            {
+                                                <span>xp: @FormatXpPenaltyMultiplier(r)</span>
+                                            }
+                                        </div>
+                                    }
+                                </td>
+                                <td style="color:#22c55e">+@FormatXp(r.TotalXpGained)</td>
+                                <td class="@GetLootSummaryClass(lootDeltas)" title="@FormatLootDetails(lootDeltas)">
+                                    @if (hasLootChaosValue)
+                                    {
+                                        <span class="xp-loot-value">
+                                            <span>@(lootUnpricedCount > 0 ? "~" : "")@FormatSignedChaosAmount(lootChaosValue)</span>
+                                            <img src="@LocalCurrencyIcon("chaos")" class="xp-loot-currency-icon" alt="chaos" />
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        @FormatLootCountSummary(lootDeltas)
+                                    }
+                                </td>
+                                <td>
+                                    @r.Entries
+                                    <span class="xp-delete-btn" @onclick="() => DeleteRun(r)" @onclick:stopPropagation="true" title="Delete this entry">&#10005;</span>
+                                </td>
+                            </tr>
+                            @if (isExpanded && hasDetails)
+                            {
+                                <tr @key="@($"{runKey}_detail")" class="xp-zone-detail">
+                                        <td colspan="@(MapCompletionUiEnabled ? 9 : 8)">
+                                        @if (lootDeltas.Count > 0)
+                                        {
+                                            <div class="xp-detail-group xp-detail-loot">
+                                                <span class="xp-detail-label">Loot</span>
+                                                <div class="xp-loot-deltas">
+                                                    @foreach (var delta in lootDeltas)
+                                                    {
+                                                        <span class="xp-loot-tag @(delta.QuantityDelta > 0 ? "xp-loot-positive" : "xp-loot-negative")">@FormatCurrencyDelta(delta)</span>
+                                                    }
+                                                </div>
+                                            </div>
+                                        }
+                                        @if (!_hideMapStats && displayMods.Count > 0)
+                                        {
+                                            <div class="xp-detail-group">
+                                                <span class="xp-detail-label">Mods</span>
+                                                <div class="xp-current-mods">
+                                                    @foreach (var mod in displayMods)
+                                                    {
+                                                        <span class="xp-mod-tag @GetModTagClass(mod)">@FormatModName(mod.ModName)@FormatModValue(mod)</span>
+                                                    }
+                                                </div>
+                                            </div>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        @if (_showHideout && _hideoutVisits > 0)
+                        {
+                            <tr style="opacity:0.35">
+                                <td>Hideout</td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td></td>
+                                <td>@_hideoutVisits</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                </div>
+            </div>
+        }
+
+        @if (GetKeyEvents() is { Count: > 0 } keyEvents)
+        {
+            <div class="xp-timeline" style="margin-top:0.5rem">
+                @foreach (var evt in keyEvents)
+                {
+                    <div class="xp-timeline-entry">
+                        <span class="xp-timeline-time">@evt.Timestamp.ToLocalTime().ToString("HH:mm:ss")</span>
+                        @switch (evt)
+                        {
+                            case ActivityEvent.LevelUp lu:
+                                <span class="xp-timeline-icon xp-icon-level">&#9650;</span>
+                                <span class="xp-timeline-level">Level Up! &rarr; @lu.NewLevel</span>
+                                break;
+                            case ActivityEvent.Death d:
+                                <span class="xp-timeline-icon xp-icon-death">&#10007;</span>
+                                <span class="xp-timeline-death">Death@(d.Zone is not null ? $" in {FormatZoneName(d.Zone)}" : "")@(d.XpLost > 0 ? $" — lost {FormatXp(d.XpLost)} XP" : "")</span>
+                                break;
+                            case ActivityEvent.MapCompleted mc:
+                                if (MapCompletionUiEnabled)
+                                {
+                                    <span class="xp-timeline-icon xp-icon-complete">OK</span>
+                                    <span class="xp-timeline-complete">Map Completed - @FormatZoneName(mc.ZoneName)</span>
+                                }
+                                break;
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+    }
+</div>
+
+@code {
+    private const string SettingKey_LastCharacter = "XpTracker.LastCharacter";
+    private const string SettingKey_HideMapStats = "XpTracker.HideMapStats";
+    private static readonly bool MapCompletionUiEnabled = false;
+    private const int ActivityPageSize = 10;
+    private const int KeyEventLimit = 5;
+
+    private IReadOnlyList<CharacterSummary> _characters = [];
+    private string _selectedCharacter = "";
+    private string _sessionLabel = "";
+    private bool _loadingCharacters;
+    private bool _startingNewSession;
+    private string? _error;
+
+    private string SelectedCharacter
+    {
+        get => _selectedCharacter;
+        set
+        {
+            if (_selectedCharacter == value) return;
+            _selectedCharacter = value;
+            SaveLastCharacter(value);
+        }
+    }
+    private readonly List<ActivityEvent> _events = [];
+    private IReadOnlyList<ActivityEvent> _eventSnapshot = [];
+    private IReadOnlyList<MapRunSummary> _mapRuns = [];
+    private int _sessionUpdateCount;
+    private bool _showHideout;
+    private int _hideoutVisits;
+    private bool _hideMapStats;
+    private int _activityPage;
+    private string? _expandedRun;
+    private string? _mapCompletedAlertZone;
+    private int _mapCompletedAlertVersion;
+    private bool _disposed;
+    private bool _memoryReadingEnabled;
+    private bool _trackingEventsSubscribed;
+    private int _zoneStatsRefreshActive;
+    private int _zoneStatsRefreshPending;
+    private int _trackingGeneration;
+    private IReadOnlyDictionary<string, double> _currencyChaosValues = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+    private string? _currencyChaosValuesLeague;
+    private DateTimeOffset _currencyChaosValuesLoadedAt;
+    private int _currencyValueRefreshActive;
+    private static readonly TimeSpan CurrencyValueRefreshInterval = TimeSpan.FromMinutes(10);
+
+    protected override async Task OnInitializedAsync()
+    {
+        MemoryReaderSettings.Changed += OnMemorySettingsChanged;
+        var memorySettings = await MemoryReaderSettings.LoadAsync();
+        _memoryReadingEnabled = memorySettings.CanReadMemory;
+        if (!_memoryReadingEnabled)
+            return;
+
+        await InitializeLiveTrackingAsync();
+    }
+
+    private async Task InitializeLiveTrackingAsync()
+    {
+        _hideMapStats = LoadHideMapStats();
+
+        SubscribeTrackingEvents();
+
+        if (XpTracking.IsTracking && XpTracking.ActiveCharacter is not null)
+        {
+            _selectedCharacter = XpTracking.ActiveCharacter;
+            _sessionLabel = XpTracking.CurrentSessionLabel ?? XpTracking.CurrentSession?.SessionLabel ?? "";
+            lock (_events)
+            {
+                _events.AddRange(XpTracking.Events);
+                _eventSnapshot = _events.AsEnumerable().Reverse().ToList();
+                _hideoutVisits = _events.OfType<ActivityEvent.ZoneChange>()
+                    .Count(zc => ZoneClassifier.IsTownOrHideout(zc.ZoneName));
+            }
+            _ = RefreshZoneStatsAsync();
+        }
+        else if (string.IsNullOrEmpty(_selectedCharacter))
+        {
+            var saved = LoadLastCharacter();
+            if (!string.IsNullOrEmpty(saved))
+                _selectedCharacter = saved;
+        }
+
+        if (OAuth.IsAuthorizedForCharacters)
+            _ = LoadCharactersAsync();
+
+        if (!XpTracking.IsTracking && IsAutoTrackEnabled())
+        {
+            _ = AutoStartTrackingAsync();
+        }
+    }
+
+    private void SubscribeTrackingEvents()
+    {
+        if (_trackingEventsSubscribed)
+            return;
+
+        XpTracking.SessionUpdated += OnSessionUpdated;
+        XpTracking.ActivityOccurred += OnActivityOccurred;
+        _trackingEventsSubscribed = true;
+    }
+
+    private async Task AutoStartTrackingAsync()
+    {
+        await Task.Yield();
+        if (_disposed || XpTracking.IsTracking || string.IsNullOrEmpty(_selectedCharacter))
+            return;
+
+        await StartTracking();
+    }
+
+    private bool IsAutoTrackEnabled()
+    {
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var setting = db.Settings.FirstOrDefault(s => s.Key == "XpTracker.AutoStart");
+            return setting?.Value != "false"; // default ON
+        }
+        catch { return true; }
+    }
+
+    private async Task LoadCharactersAsync()
+    {
+        _loadingCharacters = true;
+        try
+        {
+            var allChars = await CharacterApi.GetCharactersAsync();
+            _characters = allChars
+                .OrderByDescending(c => c.Level)
+                .ToList();
+
+            if (_characters.Count == 0)
+            {
+                _error = "No characters found on this account";
+            }
+            else if (string.IsNullOrEmpty(_selectedCharacter))
+            {
+                var saved = LoadLastCharacter();
+                if (!string.IsNullOrEmpty(saved) && _characters.Any(c => c.Name == saved))
+                    _selectedCharacter = saved;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to load characters: {ex.Message}";
+        }
+        finally
+        {
+            _loadingCharacters = false;
+            _ = RefreshCurrencyValuesIfNeededAsync(force: true);
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private string? LoadLastCharacter()
+    {
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            return db.Settings.FirstOrDefault(s => s.Key == SettingKey_LastCharacter)?.Value;
+        }
+        catch { return null; }
+    }
+
+    private void SaveLastCharacter(string name)
+    {
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var setting = db.Settings.FirstOrDefault(s => s.Key == SettingKey_LastCharacter);
+            if (setting is not null)
+            {
+                setting.Value = name;
+            }
+            else
+            {
+                db.Settings.Add(new SettingEntity { Key = SettingKey_LastCharacter, Value = name });
+            }
+            db.SaveChanges();
+        }
+        catch { }
+    }
+
+    private bool LoadHideMapStats()
+    {
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var setting = db.Settings.FirstOrDefault(s => s.Key == SettingKey_HideMapStats);
+            return string.Equals(setting?.Value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private void OnHideMapStatsChanged()
+    {
+        _expandedRun = null;
+        SaveHideMapStats();
+    }
+
+    private void SaveHideMapStats()
+    {
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var setting = db.Settings.FirstOrDefault(s => s.Key == SettingKey_HideMapStats);
+            if (setting is not null)
+            {
+                setting.Value = _hideMapStats ? "true" : "false";
+            }
+            else
+            {
+                db.Settings.Add(new SettingEntity { Key = SettingKey_HideMapStats, Value = _hideMapStats ? "true" : "false" });
+            }
+            db.SaveChanges();
+        }
+        catch { }
+    }
+
+    private void OnSessionLabelInput(ChangeEventArgs e)
+    {
+        _sessionLabel = e.Value?.ToString() ?? "";
+    }
+
+    private async Task OnSessionLabelChanged(ChangeEventArgs _)
+    {
+        if (!XpTracking.IsTracking)
+            return;
+
+        try
+        {
+            await XpTracking.SetCurrentSessionLabelAsync(_sessionLabel);
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to save session name: {ex.Message}";
+        }
+    }
+
+    private async Task StartTracking()
+    {
+        if (string.IsNullOrEmpty(_selectedCharacter)) return;
+        if (!_memoryReadingEnabled)
+        {
+            _error = "Enable memory reading on the Authorization page before starting live tracking.";
+            return;
+        }
+
+        _error = null;
+        System.Threading.Interlocked.Increment(ref _trackingGeneration);
+        lock (_events) { _events.Clear(); _eventSnapshot = []; _hideoutVisits = 0; _activityPage = 0; }
+        _mapRuns = [];
+        _expandedRun = null;
+        _sessionUpdateCount = 0;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            await XpTracking.StartTrackingAsync(_selectedCharacter, _sessionLabel);
+            _ = RefreshCurrencyValuesIfNeededAsync(force: true);
+            _ = RefreshZoneStatsAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to start tracking: {ex.Message}";
+        }
+    }
+
+    private async Task StartNewSession()
+    {
+        if (!_memoryReadingEnabled || !XpTracking.IsTracking || _startingNewSession)
+            return;
+
+        _startingNewSession = true;
+        _error = null;
+        System.Threading.Interlocked.Increment(ref _trackingGeneration);
+        lock (_events) { _events.Clear(); _eventSnapshot = []; _hideoutVisits = 0; _activityPage = 0; }
+        _mapRuns = [];
+        _expandedRun = null;
+        _sessionUpdateCount = 0;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            await XpTracking.StartNewSessionAsync(_sessionLabel);
+            _ = RefreshCurrencyValuesIfNeededAsync(force: true);
+            _ = RefreshZoneStatsAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to start new session: {ex.Message}";
+        }
+        finally
+        {
+            _startingNewSession = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void StopTracking()
+    {
+        XpTracking.StopTracking();
+    }
+
+    private void OnMemorySettingsChanged(MemoryReaderSettings settings)
+    {
+        if (_disposed)
+            return;
+
+        _ = InvokeAsync(async () =>
+        {
+            var wasEnabled = _memoryReadingEnabled;
+            _memoryReadingEnabled = settings.CanReadMemory;
+            if (!_memoryReadingEnabled)
+            {
+                XpTracking.StopTracking();
+                _mapRuns = [];
+                _eventSnapshot = [];
+                lock (_events)
+                {
+                    _events.Clear();
+                    _hideoutVisits = 0;
+                }
+            }
+            else if (!wasEnabled)
+            {
+                await InitializeLiveTrackingAsync();
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private void OnSessionUpdated(XpSessionState state)
+    {
+        // Refresh zone stats every ~10 polls (seconds) so live XP is reflected in the table
+        if (++_sessionUpdateCount % 10 == 0)
+            _ = RefreshZoneStatsAsync();
+
+        if (!_disposed)
+            _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnActivityOccurred(ActivityEvent evt)
+    {
+        lock (_events)
+        {
+            if (evt is ActivityEvent.SessionStart ss)
+                _sessionLabel = ss.SessionLabel ?? "";
+
+            _events.Add(evt);
+            _eventSnapshot = _events.AsEnumerable().Reverse().ToList();
+
+            if (evt is ActivityEvent.ZoneChange zc && ZoneClassifier.IsTownOrHideout(zc.ZoneName))
+                _hideoutVisits++;
+
+            if (MapCompletionUiEnabled && evt is ActivityEvent.MapCompleted mc)
+            {
+                _mapCompletedAlertZone = mc.ZoneName;
+                _mapCompletedAlertVersion++;
+                _ = ClearMapCompletedAlertAsync(_mapCompletedAlertVersion);
+            }
+        }
+
+        if (evt is ActivityEvent.ZoneChange or ActivityEvent.CurrencyDelta or ActivityEvent.Death)
+            _ = RefreshZoneStatsAsync();
+
+        if (!_disposed)
+            _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ClearMapCompletedAlertAsync(int version)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(8));
+        if (_disposed) return;
+        if (_mapCompletedAlertVersion != version) return;
+        _mapCompletedAlertZone = null;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshZoneStatsAsync()
+    {
+        if (_disposed)
+            return;
+
+        var generation = _trackingGeneration;
+        if (System.Threading.Interlocked.Exchange(ref _zoneStatsRefreshActive, 1) == 1)
+        {
+            System.Threading.Interlocked.Exchange(ref _zoneStatsRefreshPending, 1);
+            return;
+        }
+
+        try
+        {
+            do
+            {
+                System.Threading.Interlocked.Exchange(ref _zoneStatsRefreshPending, 0);
+                var runs = await Task.Run(async () => await XpTracking.GetMapRunsAsync());
+                if (_disposed || generation != _trackingGeneration)
+                    return;
+
+            _mapRuns = runs;
+            _ = RefreshCurrencyValuesIfNeededAsync();
+            ClampActivityPage();
+            await InvokeAsync(StateHasChanged);
+            } while (System.Threading.Interlocked.Exchange(ref _zoneStatsRefreshPending, 0) == 1);
+        }
+        catch { /* non-critical */ }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _zoneStatsRefreshActive, 0);
+            if (!_disposed &&
+                generation == _trackingGeneration &&
+                System.Threading.Interlocked.Exchange(ref _zoneStatsRefreshPending, 0) == 1)
+                _ = RefreshZoneStatsAsync();
+        }
+    }
+
+    private IEnumerable<MapRunSummary> GetActivityPageRuns() =>
+        _mapRuns
+            .Skip(_activityPage * ActivityPageSize)
+            .Take(ActivityPageSize);
+
+    private int GetActivityPageCount() =>
+        Math.Max(1, (int)Math.Ceiling(_mapRuns.Count / (double)ActivityPageSize));
+
+    private string FormatActivityPageRange()
+    {
+        if (_mapRuns.Count == 0)
+            return "0 / 0";
+
+        var start = _activityPage * ActivityPageSize + 1;
+        var end = Math.Min(_mapRuns.Count, start + ActivityPageSize - 1);
+        return $"{start}-{end} / {_mapRuns.Count}";
+    }
+
+    private void PreviousActivityPage()
+    {
+        if (_activityPage <= 0) return;
+        _activityPage--;
+        _expandedRun = null;
+    }
+
+    private void NextActivityPage()
+    {
+        if (_activityPage >= GetActivityPageCount() - 1) return;
+        _activityPage++;
+        _expandedRun = null;
+    }
+
+    private void ClampActivityPage()
+    {
+        var pageCount = GetActivityPageCount();
+        if (_activityPage >= pageCount)
+        {
+            _activityPage = pageCount - 1;
+            _expandedRun = null;
+        }
+    }
+
+    private void ToggleExpand(string runKey)
+    {
+        _expandedRun = _expandedRun == runKey ? null : runKey;
+    }
+
+    private async Task DeleteRun(MapRunSummary run)
+    {
+        try
+        {
+            await XpTracking.DeleteMapRunAsync(run);
+            await RefreshZoneStatsAsync();
+        }
+        catch { }
+    }
+
+    private static string FormatXp(double xp)
+    {
+        if (xp < 0) return $"-{FormatXp(-xp)}";
+        return xp switch
+        {
+            >= 1_000_000_000 => $"{xp / 1_000_000_000:F1}B",
+            >= 1_000_000 => $"{xp / 1_000_000:F1}M",
+            >= 1_000 => $"{xp / 1_000:F1}K",
+            _ => $"{xp:F0}"
+        };
+    }
+
+    private static string FormatXp(long xp) => FormatXp((double)xp);
+
+    private static bool HasXpPenalty(MapRunSummary run) =>
+        run.PlayerLevel > 0 &&
+        Poe2XpTable.GetXpPenaltyMultiplier(run.PlayerLevel, run.AreaLevel) < 0.995;
+
+    private static string FormatMultiplier(double multiplier) =>
+        multiplier >= 10
+            ? $"{multiplier:F1}x"
+            : $"{multiplier:F2}x";
+
+    private static string FormatXpPenaltyMultiplier(MapRunSummary run)
+    {
+        var multiplier = Poe2XpTable.GetXpPenaltyMultiplier(run.PlayerLevel, run.AreaLevel);
+        return $"{multiplier * 100:F0}%";
+    }
+
+    private static string FormatXpDetailTitle(MapRunSummary run)
+    {
+        var parts = new List<string>();
+        if (run.JuiceScore > 0)
+            parts.Add($"Map juice multiplier: {FormatMultiplier(run.JuiceMultiplier)}; juice-adjusted XP/hr: {FormatXp(run.AdjustedXpPerHour)}");
+
+        if (HasXpPenalty(run))
+        {
+            var multiplier = Poe2XpTable.GetXpPenaltyMultiplier(run.PlayerLevel, run.AreaLevel);
+            parts.Add($"Level penalty: player {run.PlayerLevel} in area {run.AreaLevel}; receiving {multiplier * 100:F1}% XP; penalty-normalized XP/hr: {FormatXp(run.NormalizedXpPerHour)}");
+        }
+
+        return string.Join(" | ", parts);
+    }
+
+    private static IEnumerable<GameInventoryDelta> GetDisplayDeltas(MapRunSummary run) =>
+        (run.CurrencyDeltas ?? [])
+        .Where(d => d.QuantityDelta != 0)
+        .OrderByDescending(d => d.QuantityDelta)
+        .ThenBy(d => d.DisplayName, StringComparer.Ordinal);
+
+    private async Task RefreshCurrencyValuesIfNeededAsync(bool force = false)
+    {
+        var league = GetSelectedLeague();
+        if (string.IsNullOrWhiteSpace(league))
+            return;
+
+        if (!force &&
+            string.Equals(_currencyChaosValuesLeague, league, StringComparison.Ordinal) &&
+            DateTimeOffset.UtcNow - _currencyChaosValuesLoadedAt <= CurrencyValueRefreshInterval)
+            return;
+
+        if (System.Threading.Interlocked.Exchange(ref _currencyValueRefreshActive, 1) == 1)
+            return;
+
+        try
+        {
+            var values = await CurrencyValues.GetChaosValuesAsync(league);
+            if (_disposed)
+                return;
+
+            _currencyChaosValues = values;
+            _currencyChaosValuesLeague = league;
+            _currencyChaosValuesLoadedAt = DateTimeOffset.UtcNow;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch
+        {
+        }
+        finally
+        {
+            System.Threading.Interlocked.Exchange(ref _currencyValueRefreshActive, 0);
+        }
+    }
+
+    private string? GetSelectedLeague()
+    {
+        var characterName = XpTracking.ActiveCharacter ?? _selectedCharacter;
+        var characterLeague = _characters.FirstOrDefault(c =>
+            string.Equals(c.Name, characterName, StringComparison.Ordinal))?.League;
+        if (!string.IsNullOrWhiteSpace(characterLeague))
+            return characterLeague;
+
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            return db.Settings.FirstOrDefault(s => s.Key == "SelectedLeague")?.Value;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string FormatLootSummary(IReadOnlyList<GameInventoryDelta> deltas)
+    {
+        if (TryCalculateLootChaosValue(deltas, out var chaosValue, out var unpricedCount))
+            return $"{(unpricedCount > 0 ? "~" : "")}{FormatSignedChaosValue(chaosValue)}";
+
+        return FormatLootCountSummary(deltas);
+    }
+
+    private static string FormatLootCountSummary(IReadOnlyList<GameInventoryDelta> deltas)
+    {
+        var positive = deltas.Where(d => d.QuantityDelta > 0).Sum(d => d.QuantityDelta);
+        var negative = deltas.Where(d => d.QuantityDelta < 0).Sum(d => d.QuantityDelta);
+        return (positive, negative) switch
+        {
+            (0, 0) => "--",
+            (> 0, 0) => $"+{positive}",
+            (0, < 0) => negative.ToString(),
+            _ => $"+{positive}/{negative}"
+        };
+    }
+
+    private static string FormatCurrencyDelta(GameInventoryDelta delta) =>
+        $"{(delta.QuantityDelta > 0 ? "+" : "")}{delta.QuantityDelta} {delta.DisplayName}";
+
+    private string FormatLootDetails(IReadOnlyList<GameInventoryDelta> deltas)
+    {
+        if (deltas.Count == 0)
+            return "";
+
+        var parts = deltas.Select(delta =>
+        {
+            var text = FormatCurrencyDelta(delta);
+            return TryGetCurrencyChaosValue(delta, out var unitChaos)
+                ? $"{text} ({FormatSignedChaosValue(delta.QuantityDelta * unitChaos)})"
+                : text;
+        }).ToList();
+
+        return TryCalculateLootChaosValue(deltas, out var chaosValue, out var unpricedCount)
+            ? $"{(unpricedCount > 0 ? "Known value" : "Value")}: {(unpricedCount > 0 ? "~" : "")}{FormatSignedChaosValue(chaosValue)} | {string.Join(", ", parts)}"
+            : string.Join(", ", parts);
+    }
+
+    private string GetLootSummaryClass(IReadOnlyList<GameInventoryDelta> deltas)
+    {
+        if (deltas.Count == 0)
+            return "xp-loot-empty";
+
+        if (TryCalculateLootChaosValue(deltas, out var chaosValue, out _))
+            return chaosValue < 0
+                ? "xp-loot-summary xp-loot-value-negative"
+                : "xp-loot-summary xp-loot-value-positive";
+
+        return "xp-loot-summary xp-loot-positive";
+    }
+
+    private bool TryCalculateLootChaosValue(
+        IReadOnlyList<GameInventoryDelta> deltas,
+        out double chaosValue,
+        out int unpricedCount)
+    {
+        chaosValue = 0;
+        unpricedCount = 0;
+        var pricedCount = 0;
+
+        foreach (var delta in deltas)
+        {
+            if (TryGetCurrencyChaosValue(delta, out var unitChaos))
+            {
+                chaosValue += delta.QuantityDelta * unitChaos;
+                pricedCount++;
+            }
+            else
+            {
+                unpricedCount++;
+            }
+        }
+
+        return pricedCount > 0;
+    }
+
+    private bool TryGetCurrencyChaosValue(GameInventoryDelta delta, out double unitChaos) =>
+        _currencyChaosValues.TryGetValue(delta.DisplayName, out unitChaos) ||
+        _currencyChaosValues.TryGetValue(delta.ItemId, out unitChaos);
+
+    private static string FormatSignedChaosValue(double value)
+    {
+        var amount = FormatSignedChaosAmount(value);
+        return amount == "0" ? "0c" : $"{amount}c";
+    }
+
+    private static string FormatSignedChaosAmount(double value)
+    {
+        if (Math.Abs(value) < 0.005)
+            return "0";
+
+        var sign = value > 0 ? "+" : "-";
+        return $"{sign}{FormatChaosAmount(Math.Abs(value))}";
+    }
+
+    private static string FormatChaosAmount(double value)
+    {
+        return (value switch
+        {
+            >= 10_000 => $"{value / 1_000:F1}K",
+            >= 100 => $"{value:F0}",
+            >= 1 => $"{value:F1}",
+            _ => $"{value:F2}"
+        }).Replace(".0", "", StringComparison.Ordinal);
+    }
+
+    private static string FormatChaosValue(double value)
+    {
+        return $"{FormatChaosAmount(value)}c";
+    }
+
+    private static string LocalCurrencyIcon(string id) => $"/_content/Sift.UI/img/{id}.png";
+
+    private static readonly HashSet<string> CountValueMods = new(StringComparer.Ordinal)
+    {
+        "AdditionalAbyss",
+        "AdditionalAbyssPit",
+        "AdditionalSummoningCircle",
+        "AbyssRareMonsters",
+        "BreachAdditionalRareMonsters",
+        "BreachClaspedHands",
+        "DuplicateRareMonsters",
+        "AdditionalMonsterPacks",
+        "CleansedMonsterPacks",
+        "TranscendedMonsterPacks",
+        "BeastMonsterPacks",
+        "DeliriumMirrorTimerPauseSeconds",
+        "ExpeditionChestDespawnSeconds",
+        "ExpeditionChestMarkers",
+        "ExpeditionLogbookImplicitModifiers",
+        "FaridunMonsterPacks",
+        "MonsterLevelOfArea",
+        "MonsterAdditionalProjectiles",
+        "NaturalRareMonstersExtraAbyssalModifier",
+        "RitualAltars",
+        "RitualWildwoodPacks",
+    };
+
+    private static readonly HashSet<string> HiddenValueMods = new(StringComparer.Ordinal)
+    {
+        "AbyssDifficultyRewardScaling",
+        "AbyssDifficultyRewardPerPit",
+        "AbyssPitsAlwaysHaveRewards",
+        "AbyssPitsSpreadApart",
+        "DeliriumCurrencyStolenByBoss",
+        "DeliriumRareMonsterDemons",
+        "DeliriumMirrorDifficultyScalingDoubled",
+        "ExtremeArchaeology",
+        "ExpeditionRemnantAdditionalPrefix",
+        "ExpeditionRemnantAdditionalSuffix",
+        "PowerfulBossAdditionalAzmeriSpirit",
+        "PowerfulBossAdditionalEssence",
+        "PowerfulBossAdditionalShrine",
+        "PowerfulBossAdditionalStrongbox",
+        "PowerfulBossAreaIrradiated",
+        "RitualAltarsAlwaysFour",
+        "RitualContainsWildwoodWisp",
+        "RitualNoReviveTributePenalty",
+        "WaystoneModsApplyToAbyssDepths",
+        "ChilledGround",
+        "CorruptionAmalgamationsStrongVarieties",
+        "CorruptionAmalgamationsScaleWithCoalesces",
+        "CorruptedInfusion",
+        "IgnitedGround",
+        "MountingGreed",
+        "GroundLightningArtVariation",
+        "MonstersArmoured",
+        "MonstersEvasive",
+        "RogueExileNoUniqueJewellery",
+        "SacredSpiritAdditionalPossession",
+        "BreachHandsInflictWakingNightmare",
+    };
+
+    private static readonly HashSet<string> HiddenMods = new(StringComparer.Ordinal)
+    {
+        "AbyssRareMonsterSource",
+        "BreachOpenCloseSpeedBase",
+        "PowerfulBossSourceFlag",
+        "RitualAdditionalDaemon",
+    };
+
+    private static readonly HashSet<string> VisibleNeutralContentFlags = new(StringComparer.Ordinal)
+    {
+        "AdditionalShrine",
+    };
+
+    private static readonly HashSet<string> DefiniteAtlasStyleMods = new(StringComparer.Ordinal)
+    {
+        "CorruptedInfusion",
+        "EcologicalShiftMonsterPacks",
+        "ExtremeArchaeology",
+        "RitualAltarsAlwaysFour",
+        "RitualContainsWildwoodWisp",
+        "RitualNoReviveTributePenalty",
+        "PowerfulBossAdditionalAzmeriSpirit",
+        "PowerfulBossAdditionalEssence",
+        "PowerfulBossAdditionalShrine",
+        "PowerfulBossAdditionalStrongbox",
+        "PowerfulBossAreaIrradiated",
+        "WaystoneModsApplyToAbyssDepths",
+        "AbyssPitsSpreadApart",
+        "AbyssOverrunNearbyMapChance",
+        "DeliriumMirrorDifficultyScalingDoubled",
+        "DeliriumCurrencyStolenByBoss",
+        "DeliriumRareMonsterDemons",
+    };
+
+    private static IEnumerable<GameMapMod> GetDisplayMods(IEnumerable<GameMapMod> mods) =>
+        mods.Where(ShouldShowDisplayMod)
+            .OrderBy(GetModColorSort)
+            .ThenBy(m => FormatModName(m.ModName), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(m => m.StatId);
+
+    private static bool ShouldShowDisplayMod(GameMapMod mod) =>
+        !HiddenMods.Contains(mod.ModName) &&
+        mod.Value != 0 &&
+        mod.ModGroup != "Internal" &&
+        (mod.ModGroup != "GroundEffect" || mod.XpRelevance != ModXpRelevance.Neutral) &&
+        (mod.ModGroup != "ContentFlag" || mod.XpRelevance != ModXpRelevance.Neutral || VisibleNeutralContentFlags.Contains(mod.ModName));
+
+    private static bool ShouldStyleAsAtlas(GameMapMod mod) =>
+        mod.ModGroup == "AtlasPassive" && DefiniteAtlasStyleMods.Contains(mod.ModName);
+
+    private static string GetModTagClass(GameMapMod mod)
+    {
+        if (ShouldStyleAsAtlas(mod))
+            return "xp-mod-tag-atlas";
+
+        return mod.XpRelevance switch
+        {
+            ModXpRelevance.Danger => "xp-mod-tag-danger",
+            ModXpRelevance.XpDirect => "xp-mod-tag-xp",
+            _ => ""
+        };
+    }
+
+    private static int GetModColorSort(GameMapMod mod)
+    {
+        if (ShouldStyleAsAtlas(mod)) return 3;
+        return mod.XpRelevance switch
+        {
+            ModXpRelevance.Danger => 0,
+            ModXpRelevance.XpDirect => 1,
+            _ => 2
+        };
+    }
+
+    private static string FormatModValue(GameMapMod mod)
+    {
+        if (mod.Value == 0 || mod.ModGroup == "ContentFlag" || HiddenValueMods.Contains(mod.ModName))
+            return "";
+
+        if (mod.ModName is "MapBossDifficulty" or "MapBossAdditionalModifier" or "MonsterLevelOfArea" or "RitualAdditionalRerolls" or "ExpeditionLogbookLevel")
+            return $": +{mod.Value}";
+
+        if (mod.ModName == "PossessedMonsterItemRarity")
+            return $": {mod.Value / 100}%";
+
+        if (mod.ModName is "BreachOpenCloseSpeed" or "ExpeditionDetonationChainTravelSpeed" or "MonstersLessLife" or "MonstersLessDamage" or "WaystoneSuffixModifierEffect")
+            return $": {Math.Abs(mod.Value)}%";
+
+        var suffix = CountValueMods.Contains(mod.ModName) || mod.ModGroup == "GroundEffect" ? "" : "%";
+        return $": {mod.Value}{suffix}";
+    }
+
+    private static string FormatModName(string modId)
+    {
+        // Strip common prefixes and convert PascalCase to readable
+        var name = modId;
+        if (name.StartsWith("MapMod", StringComparison.Ordinal))
+            name = name[6..];
+        else if (name.StartsWith("MapPrefix", StringComparison.Ordinal) || name.StartsWith("MapSuffix", StringComparison.Ordinal))
+            name = name[9..];
+
+        // Insert spaces before capitals
+        var sb = new System.Text.StringBuilder(name.Length + 8);
+        for (var i = 0; i < name.Length; i++)
+        {
+            if (i > 0 && char.IsUpper(name[i]) && !char.IsUpper(name[i - 1]))
+                sb.Append(' ');
+            sb.Append(name[i]);
+        }
+        return sb.Length > 0 ? sb.ToString() : modId;
+    }
+
+    private List<ActivityEvent> GetKeyEvents() =>
+        _eventSnapshot
+            .Where(e => (e is ActivityEvent.Death or ActivityEvent.LevelUp) ||
+                (MapCompletionUiEnabled && e is ActivityEvent.MapCompleted))
+            .Take(KeyEventLimit)
+            .ToList();
+
+    private Tier? GetCurrentZoneTier(string zone)
+    {
+        if (_mapRuns.Count == 0 || ZoneClassifier.IsTownOrHideout(zone)) return null;
+        var sorted = _mapRuns.OrderByDescending(x => x.XpPerHour).ToList();
+        var idx = sorted.FindIndex(x => string.Equals(x.ZoneName, zone, StringComparison.Ordinal));
+        return idx >= 0 ? AssignSessionTier(idx, _mapRuns.Count) : null;
+    }
+
+    private static string FormatZoneName(string zoneName) => ZoneDisplayName.Format(zoneName);
+
+    private static double ComputeSessionXpPerHour(XpSessionState session) =>
+        session.Elapsed.TotalSeconds > 0
+            ? session.XpGainedThisSession / (session.Elapsed.TotalSeconds / 3600.0)
+            : 0;
+
+    private static TimeSpan? ComputeEtaToLevel(XpSessionState session, double xpPerHour)
+    {
+        if (session.Level >= 100 || xpPerHour <= 0)
+            return null;
+
+        var xpRemaining = Poe2XpTable.GetXpForLevel(session.Level + 1) - session.CurrentXp;
+        return xpRemaining > 0 ? TimeSpan.FromHours(xpRemaining / xpPerHour) : null;
+    }
+
+    private double? ComputeMappingXpPerHour(DateTimeOffset sessionStart)
+    {
+        if (_mapRuns.Count == 0) return null;
+        var totalXp = 0L;
+        var totalSec = 0.0;
+        foreach (var r in _mapRuns.Where(r => r.FirstEnteredAt >= sessionStart))
+        {
+            if (r.TotalSeconds <= 0) continue;
+            totalXp += r.TotalXpGained;
+            totalSec += r.TotalSeconds;
+        }
+
+        return totalSec > 0 ? totalXp / (totalSec / 3600.0) : null;
+    }
+
+    private double? ComputeAdjustedMappingXpPerHour(DateTimeOffset sessionStart)
+    {
+        if (_mapRuns.Count == 0) return null;
+        var totalAdj = 0.0;
+        var totalSec = 0.0;
+        foreach (var r in _mapRuns.Where(r => r.FirstEnteredAt >= sessionStart))
+        {
+            if (r.TotalSeconds <= 0 || r.TotalXpGained <= 0) continue;
+            var adjXp = r.TotalXpGained / r.JuiceMultiplier;
+            totalAdj += adjXp;
+            totalSec += r.TotalSeconds;
+        }
+        return totalSec > 0 ? totalAdj / (totalSec / 3600.0) : null;
+    }
+
+    private static Tier AssignSessionTier(int rank, int total)
+    {
+        if (total == 0) return Tier.D;
+        var pct = (double)rank / total;
+        return pct switch
+        {
+            <= 0.05 => Tier.SPlus,
+            <= 0.10 => Tier.S,
+            <= 0.30 => Tier.A,
+            <= 0.60 => Tier.B,
+            <= 0.85 => Tier.C,
+            _ => Tier.D
+        };
+    }
+
+    private static string FormatTier(Tier tier) =>
+        tier == Tier.SPlus ? "S+" : tier.ToString();
+
+    private static string GetTierCssKey(Tier tier) =>
+        tier == Tier.SPlus ? "splus" : tier.ToString().ToLowerInvariant();
+
+    private static string FormatDuration(TimeSpan ts)
+    {
+        if (ts.TotalHours >= 1)
+            return $"{(int)ts.TotalHours}h {ts.Minutes:D2}m";
+        return $"{ts.Minutes}m {ts.Seconds:D2}s";
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        MemoryReaderSettings.Changed -= OnMemorySettingsChanged;
+        if (_trackingEventsSubscribed)
+        {
+            XpTracking.SessionUpdated -= OnSessionUpdated;
+            XpTracking.ActivityOccurred -= OnActivityOccurred;
+        }
+    }
+}

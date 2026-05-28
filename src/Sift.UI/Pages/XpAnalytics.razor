@@ -1,0 +1,703 @@
+@page "/xp/analytics"
+@namespace Sift.UI.Pages
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+@using Sift.Data.Entities
+@implements IDisposable
+@inject IXpTrackingService XpTracking
+@inject ICharacterApiClient CharacterApi
+@inject IOAuthService OAuth
+@inject IDbContextFactory<SiftDbContext> DbFactory
+
+<div class="xp-page">
+    <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem">
+        <h1 class="text-2xl font-bold text-zinc-100" style="margin:0">XP Analytics</h1>
+    </div>
+
+    @if (!OAuth.IsAuthorizedForCharacters)
+    {
+        <div class="xp-empty-state">
+            <div class="xp-empty-icon">&#128274;</div>
+            <div class="xp-empty-title">Character access required</div>
+            <div class="xp-empty-hint">Connect your account on the <strong>Authorization</strong> page to enable XP tracking</div>
+        </div>
+    }
+    else if (_loadingCharacters && string.IsNullOrEmpty(_selectedCharacter))
+    {
+        <div class="xp-empty-state">
+            <div class="loading-spinner"></div>
+            <div class="xp-empty-hint">Loading characters...</div>
+        </div>
+    }
+    else
+    {
+        <div class="xp-controls" style="margin-bottom:0.5rem">
+            <select class="xp-char-select" @bind="SelectedCharacter">
+                <option value="">Select character...</option>
+                @if (SelectedCharacterMissingFromList)
+                {
+                    <option value="@_selectedCharacter">@_selectedCharacter</option>
+                }
+                @foreach (var c in _characters)
+                {
+                    <option value="@c.Name">@c.Name — Lv @c.Level @c.Class (@c.League)</option>
+                }
+            </select>
+            @if (_loadingCharacters)
+            {
+                <span class="xp-inline-loading">
+                    <span class="loading-spinner loading-spinner-sm"></span>
+                    <span>Refreshing characters...</span>
+                </span>
+            }
+        </div>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="xp-error-banner" style="color:#f87171;background:rgba(248,113,113,0.1);padding:0.5rem 0.75rem;border-radius:6px;margin-bottom:0.5rem;font-size:0.85rem">
+                @_error
+            </div>
+        }
+
+        @if (!string.IsNullOrEmpty(_selectedCharacter))
+        {
+            <div class="xp-tabs">
+                <button class="xp-tab @(_tab == "sessions" ? "xp-tab-active" : "")" @onclick='() => SetTabAsync("sessions")'>Sessions</button>
+                @if (CompletionBasedAnalyticsEnabled)
+                {
+                    <button class="xp-tab @(_tab == "maps" ? "xp-tab-active" : "")" @onclick='() => SetTabAsync("maps")'>Maps</button>
+                    <button class="xp-tab @(_tab == "levels" ? "xp-tab-active" : "")" @onclick='() => SetTabAsync("levels")'>Levels</button>
+                    <button class="xp-tab @(_tab == "mods" ? "xp-tab-active" : "")" @onclick='() => SetTabAsync("mods")'>Mods</button>
+                }
+                <button class="xp-tab @(_tab == "zones" ? "xp-tab-active" : "")" @onclick='() => SetTabAsync("zones")'>Zones</button>
+            </div>
+
+            @if (_loading)
+            {
+                <div class="xp-empty-state" style="padding:1.5rem">
+                    <div class="loading-spinner"></div>
+                </div>
+            }
+            else
+            {
+                <div class="xp-tab-content">
+                    @if (_tab == "sessions")
+                    {
+                        @if (_sessionHistory.Count > 0)
+                        {
+                            <div class="xp-zone-stats">
+                                <table class="xp-zone-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Date</th>
+                                            <th>Name</th>
+                                            <th>Duration</th>
+                                            <th>XP Gained</th>
+                                            <th>XP/hr</th>
+                                            <th>Levels</th>
+                                            <th>Deaths</th>
+                                            <th>Zones</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var s in _sessionHistory)
+                                        {
+                                            <tr>
+                                                <td>@s.StartedAt.ToLocalTime().ToString("MMM dd HH:mm")</td>
+                                                <td>
+                                                    <input class="xp-history-name-input"
+                                                           value="@s.Label"
+                                                           @onchange="e => RenameSession(s, e)"
+                                                           maxlength="120"
+                                                           placeholder="--"
+                                                           title="Rename session"
+                                                           disabled="@(_savingSessionLabelId == s.Id)" />
+                                                </td>
+                                                <td>@FormatDuration(s.Duration)</td>
+                                                <td>+@FormatXp(s.XpGained)</td>
+                                                <td class="xp-stat-primary">@FormatXp(s.XpPerHour)</td>
+                                                <td>
+                                                    @if (s.StartLevel == s.EndLevel)
+                                                    {
+                                                        @s.StartLevel
+                                                    }
+                                                    else
+                                                    {
+                                                        @s.StartLevel<span>&rarr;</span>@s.EndLevel
+                                                    }
+                                                </td>
+                                                <td class="@(s.Deaths > 0 ? "xp-stat-death" : "")">@s.Deaths</td>
+                                                <td>@s.ZonesVisited</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="xp-empty-state" style="padding:1.5rem">
+                                <div class="xp-empty-hint">No session history yet for @_selectedCharacter</div>
+                            </div>
+                        }
+                    }
+                    else if (_tab == "maps")
+                    {
+                        @if (_mapTiers.Count > 0)
+                        {
+                            <div class="xp-zone-stats">
+                                <table class="xp-zone-table">
+                                    <thead><tr><th>Tier</th><th>Map</th><th>Normalized</th><th>Raw XP/hr</th><th>Visits</th><th>Deaths</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var m in _mapTiers)
+                                        {
+                                            <tr>
+                                                <td><span class="xp-tier-badge xp-tier-@GetTierCssKey(m.Tier)">@FormatTier(m.Tier)</span></td>
+                                                <td>@m.ZoneName</td>
+                                                <td class="xp-stat-primary">@FormatXp(m.NormalizedXpPerHour)</td>
+                                                <td style="color:#71717a">@FormatXp(m.AvgXpPerHour)</td>
+                                                <td>@m.VisitCount</td>
+                                                <td class="@(m.TotalDeaths > 0 ? "xp-stat-death" : "")">@m.TotalDeaths</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="xp-empty-state" style="padding:1.5rem">
+                                <div class="xp-empty-hint">Need at least 3 completed visits per map to generate tier list</div>
+                            </div>
+                        }
+                    }
+                    else if (_tab == "levels")
+                    {
+                        @if (_levelTiers.Count > 0)
+                        {
+                            <div class="xp-zone-stats">
+                                <table class="xp-zone-table">
+                                    <thead><tr><th>Tier</th><th>Level</th><th>Normalized</th><th>Raw XP/hr</th><th>Visits</th><th>Deaths</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var l in _levelTiers)
+                                        {
+                                            <tr>
+                                                <td><span class="xp-tier-badge xp-tier-@GetTierCssKey(l.Tier)">@FormatTier(l.Tier)</span></td>
+                                                <td>@l.AreaLevel</td>
+                                                <td class="xp-stat-primary">@FormatXp(l.NormalizedXpPerHour)</td>
+                                                <td style="color:#71717a">@FormatXp(l.AvgXpPerHour)</td>
+                                                <td>@l.VisitCount</td>
+                                                <td class="@(l.TotalDeaths > 0 ? "xp-stat-death" : "")">@l.TotalDeaths</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="xp-empty-state" style="padding:1.5rem">
+                                <div class="xp-empty-hint">Need at least 3 completed visits per area level to generate tier list</div>
+                            </div>
+                        }
+                    }
+                    else if (_tab == "mods")
+                    {
+                        @if (_modTiers.Count > 0)
+                        {
+                            <div class="xp-zone-stats">
+                                <div style="display:flex;align-items:center;gap:0.5rem;padding:0.4rem 0.75rem;border-bottom:1px solid #27272a">
+                                    <span class="xp-filter-pill @(_modFilter == "xp" ? "xp-filter-pill-active" : "")" @onclick='() => _modFilter = "xp"'>XP Mods</span>
+                                    <span class="xp-filter-pill @(_modFilter == "danger" ? "xp-filter-pill-active" : "")" @onclick='() => _modFilter = "danger"'>Danger</span>
+                                    <span class="xp-filter-pill @(_modFilter == "all" ? "xp-filter-pill-active" : "")" @onclick='() => _modFilter = "all"'>All</span>
+                                </div>
+                                <table class="xp-zone-table">
+                                    <thead><tr><th>Tier</th><th>Mod</th><th>Normalized</th><th>Delta</th><th>Raw XP/hr</th><th>Visits</th><th>Deaths</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var mod in FilteredMods())
+                                        {
+                                            <tr>
+                                                <td><span class="xp-tier-badge xp-tier-@GetTierCssKey(mod.Tier)">@FormatTier(mod.Tier)</span></td>
+                                                <td>
+                                                    @FormatModName(mod.ModName)
+                                                    @if (mod.XpRelevance == ModXpRelevance.XpDirect)
+                                                    {
+                                                        <span style="color:#22c55e;font-size:0.65rem;margin-left:0.3rem;vertical-align:middle" title="Affects monster count or XP gain">XP</span>
+                                                    }
+                                                    else if (mod.XpRelevance == ModXpRelevance.Danger)
+                                                    {
+                                                        <span style="color:#f87171;font-size:0.65rem;margin-left:0.3rem;vertical-align:middle" title="Makes map harder, may slow clear speed">DMG</span>
+                                                    }
+                                                </td>
+                                                <td class="xp-stat-primary">@FormatXp(mod.NormalizedXpPerHour)</td>
+                                                <td class="@(mod.XpDeltaPercent >= 0 ? "xp-delta-positive" : "xp-delta-negative")">@(mod.XpDeltaPercent >= 0 ? "+" : "")@(mod.XpDeltaPercent.ToString("F0"))%</td>
+                                                <td style="color:#71717a">@FormatXp(mod.AvgXpPerHour)</td>
+                                                <td>@mod.VisitCount</td>
+                                                <td class="@(mod.TotalDeaths > 0 ? "xp-stat-death" : "")">@mod.TotalDeaths</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="xp-empty-state" style="padding:1.5rem">
+                                <div class="xp-empty-hint">Need at least 3 completed visits with a mod to generate tier list</div>
+                            </div>
+                        }
+                    }
+                    else if (_tab == "zones")
+                    {
+                        @if (_allTimeZones.Count > 0)
+                        {
+                            <div class="xp-zone-stats">
+                                <table class="xp-zone-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Zone</th>
+                                            <th>Lvl</th>
+                                            <th>XP/hr</th>
+                                            <th>Total XP</th>
+                                            <th>Visits</th>
+                                            <th>Deaths</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var z in _allTimeZones)
+                                        {
+                                            <tr>
+                                                <td>@z.ZoneName</td>
+                                                <td>@z.AreaLevel</td>
+                                                <td class="xp-stat-primary">@FormatXp(z.XpPerHour)</td>
+                                                <td>+@FormatXp(z.TotalXpGained)</td>
+                                                <td>@z.VisitCount</td>
+                                                <td class="@(z.Deaths > 0 ? "xp-stat-death" : "")">@z.Deaths</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="xp-empty-state" style="padding:1.5rem">
+                                <div class="xp-empty-hint">No zone data yet for @_selectedCharacter</div>
+                            </div>
+                        }
+                    }
+                </div>
+            }
+        }
+    }
+</div>
+
+@code {
+    private const string SettingKey_LastCharacter = "XpTracker.LastCharacter";
+    private static readonly bool CompletionBasedAnalyticsEnabled = false;
+
+    private IReadOnlyList<CharacterSummary> _characters = [];
+    private string _selectedCharacter = "";
+    private bool _loadingCharacters;
+    private bool _loading;
+    private string? _error;
+    private string _tab = "sessions";
+    private string _modFilter = "xp";
+    private bool _disposed;
+    private bool _loadingData;
+    private bool _loadAgainAfterCurrent;
+    private int _autoRefreshQueued;
+    private int? _savingSessionLabelId;
+    private DateTimeOffset _lastAutoRefresh = DateTimeOffset.MinValue;
+
+    private IReadOnlyList<SessionSummary> _sessionHistory = [];
+    private IReadOnlyList<ZoneXpSummary> _allTimeZones = [];
+    private IReadOnlyList<MapTierEntry> _mapTiers = [];
+    private IReadOnlyList<LevelTierEntry> _levelTiers = [];
+    private IReadOnlyList<ModTierEntry> _modTiers = [];
+
+    private bool _sessionHistoryLoaded;
+    private bool _allTimeZonesLoaded;
+    private bool _mapTiersLoaded;
+    private bool _levelTiersLoaded;
+    private bool _modTiersLoaded;
+
+    private bool SelectedCharacterMissingFromList =>
+        !string.IsNullOrEmpty(_selectedCharacter) &&
+        _characters.All(c => !string.Equals(c.Name, _selectedCharacter, StringComparison.OrdinalIgnoreCase));
+
+    private string SelectedCharacter
+    {
+        get => _selectedCharacter;
+        set
+        {
+            if (_selectedCharacter == value) return;
+            _selectedCharacter = value;
+            SaveLastCharacter(value);
+            ResetAnalyticsData();
+            if (!string.IsNullOrEmpty(value))
+                _ = LoadDataAsync();
+        }
+    }
+
+    protected override Task OnInitializedAsync()
+    {
+        XpTracking.SessionUpdated += OnTrackingSessionUpdated;
+        XpTracking.ActivityOccurred += OnTrackingActivityOccurred;
+
+        var saved = LoadLastCharacter();
+        if (!string.IsNullOrEmpty(saved))
+        {
+            _selectedCharacter = saved;
+            ResetAnalyticsData();
+            _ = LoadDataAsync(showSpinner: true);
+        }
+
+        if (OAuth.IsAuthorizedForCharacters)
+            _ = LoadCharactersAsync();
+
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadCharactersAsync()
+    {
+        _loadingCharacters = true;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var allChars = await CharacterApi.GetCharactersAsync(timeout.Token);
+            _characters = allChars
+                .OrderByDescending(c => c.Level)
+                .ToList();
+        }
+        catch (OperationCanceledException)
+        {
+            _error = string.IsNullOrEmpty(_selectedCharacter)
+                ? "Character list timed out. Try again once GGG responds."
+                : "Character list timed out; showing saved analytics data.";
+        }
+        catch (Exception ex)
+        {
+            _error = string.IsNullOrEmpty(_selectedCharacter)
+                ? $"Failed to load characters: {ex.Message}"
+                : $"Could not refresh character list: {ex.Message}";
+        }
+        finally
+        {
+            _loadingCharacters = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task SetTabAsync(string tab)
+    {
+        if (!CompletionBasedAnalyticsEnabled && tab is "maps" or "levels" or "mods")
+            return;
+
+        if (string.Equals(_tab, tab, StringComparison.Ordinal) && IsCurrentTabLoaded())
+            return;
+
+        _tab = tab;
+        await LoadDataAsync(showSpinner: true);
+    }
+
+    private async Task LoadDataAsync(bool showSpinner = true, bool force = false)
+    {
+        if (string.IsNullOrEmpty(_selectedCharacter)) return;
+        if (_loadingData)
+        {
+            _loadAgainAfterCurrent = true;
+            return;
+        }
+        if (!force && IsCurrentTabLoaded()) return;
+
+        _loadingData = true;
+        if (showSpinner)
+            _loading = true;
+
+        try
+        {
+            _error = null;
+            var character = _selectedCharacter;
+            var tab = _tab;
+
+            if (_disposed || !string.Equals(_selectedCharacter, character, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            switch (tab)
+            {
+                case "maps":
+                    if (!CompletionBasedAnalyticsEnabled)
+                        goto default;
+
+                    var mapTiers = await XpTracking.GetMapTierListAsync(character);
+                    if (_disposed || !string.Equals(_selectedCharacter, character, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    _mapTiers = mapTiers;
+                    _mapTiersLoaded = true;
+                    break;
+                case "levels":
+                    if (!CompletionBasedAnalyticsEnabled)
+                        goto default;
+
+                    var levelTiers = await XpTracking.GetLevelTierListAsync(character);
+                    if (_disposed || !string.Equals(_selectedCharacter, character, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    _levelTiers = levelTiers;
+                    _levelTiersLoaded = true;
+                    break;
+                case "mods":
+                    if (!CompletionBasedAnalyticsEnabled)
+                        goto default;
+
+                    var modTiers = await XpTracking.GetModTierListAsync(character);
+                    if (_disposed || !string.Equals(_selectedCharacter, character, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    _modTiers = modTiers;
+                    _modTiersLoaded = true;
+                    break;
+                case "zones":
+                    var allTimeZones = await XpTracking.GetAllTimeZoneStatsAsync(character);
+                    if (_disposed || !string.Equals(_selectedCharacter, character, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    _allTimeZones = allTimeZones;
+                    _allTimeZonesLoaded = true;
+                    break;
+                default:
+                    var sessionHistory = await XpTracking.GetSessionHistoryAsync(character);
+                    if (_disposed || !string.Equals(_selectedCharacter, character, StringComparison.OrdinalIgnoreCase))
+                        return;
+                    _sessionHistory = sessionHistory;
+                    _sessionHistoryLoaded = true;
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to load analytics: {ex.Message}";
+        }
+        finally
+        {
+            _loadingData = false;
+            if (showSpinner)
+                _loading = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+
+            if (!_disposed && _loadAgainAfterCurrent)
+            {
+                _loadAgainAfterCurrent = false;
+                _ = LoadDataAsync(showSpinner: true, force: true);
+            }
+        }
+    }
+
+    private void OnTrackingSessionUpdated(XpSessionState state)
+    {
+        if (!ShouldAutoRefreshForCharacter(state.CharacterName))
+            return;
+
+        if (DateTimeOffset.UtcNow - _lastAutoRefresh < TimeSpan.FromSeconds(10))
+            return;
+
+        QueueAutoRefresh(TimeSpan.FromMilliseconds(500));
+    }
+
+    private void OnTrackingActivityOccurred(ActivityEvent activity)
+    {
+        if (activity is ActivityEvent.ZoneChange or ActivityEvent.CurrencyDelta or ActivityEvent.Death or ActivityEvent.LevelUp)
+            QueueAutoRefresh(TimeSpan.FromSeconds(1));
+    }
+
+    private async Task RenameSession(SessionSummary session, ChangeEventArgs e)
+    {
+        var label = NormalizeSessionLabel(e.Value?.ToString());
+        if (string.Equals(label, session.Label, StringComparison.Ordinal))
+            return;
+
+        _savingSessionLabelId = session.Id;
+        try
+        {
+            await XpTracking.RenameSessionAsync(session.Id, label);
+            _sessionHistory = _sessionHistory
+                .Select(s => s.Id == session.Id ? s with { Label = label } : s)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to rename session: {ex.Message}";
+        }
+        finally
+        {
+            _savingSessionLabelId = null;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private static string? NormalizeSessionLabel(string? label)
+    {
+        var normalized = string.IsNullOrWhiteSpace(label) ? null : label.Trim();
+        return normalized is { Length: > 120 } ? normalized[..120] : normalized;
+    }
+
+    private bool ShouldAutoRefreshForCharacter(string? characterName = null)
+    {
+        if (_disposed || string.IsNullOrEmpty(_selectedCharacter))
+            return false;
+
+        if (characterName is not null && !string.Equals(characterName, _selectedCharacter, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return XpTracking.ActiveCharacter is null ||
+               string.Equals(XpTracking.ActiveCharacter, _selectedCharacter, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void QueueAutoRefresh(TimeSpan delay)
+    {
+        if (!ShouldAutoRefreshForCharacter())
+            return;
+
+        if (System.Threading.Interlocked.Exchange(ref _autoRefreshQueued, 1) == 1)
+            return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay);
+                while (!_disposed && _loadingData)
+                    await Task.Delay(100);
+
+                if (_disposed)
+                    return;
+
+                await InvokeAsync(async () =>
+                {
+                    System.Threading.Interlocked.Exchange(ref _autoRefreshQueued, 0);
+                    if (!ShouldAutoRefreshForCharacter())
+                        return;
+
+                    _lastAutoRefresh = DateTimeOffset.UtcNow;
+                    await LoadDataAsync(showSpinner: false, force: true);
+                });
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        });
+    }
+
+    private bool IsCurrentTabLoaded() => _tab switch
+    {
+        "maps" => _mapTiersLoaded,
+        "levels" => _levelTiersLoaded,
+        "mods" => _modTiersLoaded,
+        "zones" => _allTimeZonesLoaded,
+        _ => _sessionHistoryLoaded,
+    };
+
+    private void ResetAnalyticsData()
+    {
+        _sessionHistory = [];
+        _allTimeZones = [];
+        _mapTiers = [];
+        _levelTiers = [];
+        _modTiers = [];
+        _sessionHistoryLoaded = false;
+        _allTimeZonesLoaded = false;
+        _mapTiersLoaded = false;
+        _levelTiersLoaded = false;
+        _modTiersLoaded = false;
+    }
+
+    private string? LoadLastCharacter()
+    {
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            return db.Settings.FirstOrDefault(s => s.Key == SettingKey_LastCharacter)?.Value;
+        }
+        catch { return null; }
+    }
+
+    private void SaveLastCharacter(string name)
+    {
+        try
+        {
+            using var db = DbFactory.CreateDbContext();
+            var setting = db.Settings.FirstOrDefault(s => s.Key == SettingKey_LastCharacter);
+            if (setting is not null)
+            {
+                setting.Value = name;
+            }
+            else
+            {
+                db.Settings.Add(new SettingEntity { Key = SettingKey_LastCharacter, Value = name });
+            }
+            db.SaveChanges();
+        }
+        catch { }
+    }
+
+    private static string FormatXp(double xp)
+    {
+        if (xp < 0) return $"-{FormatXp(-xp)}";
+        return xp switch
+        {
+            >= 1_000_000_000 => $"{xp / 1_000_000_000:F1}B",
+            >= 1_000_000 => $"{xp / 1_000_000:F1}M",
+            >= 1_000 => $"{xp / 1_000:F1}K",
+            _ => $"{xp:F0}"
+        };
+    }
+
+    private static string FormatXp(long xp) => FormatXp((double)xp);
+
+    private IEnumerable<ModTierEntry> FilteredMods() => _modFilter switch
+    {
+        "xp" => _modTiers.Where(m => m.XpRelevance == ModXpRelevance.XpDirect),
+        "danger" => _modTiers.Where(m => m.XpRelevance == ModXpRelevance.Danger),
+        _ => _modTiers,
+    };
+
+    private static string FormatTier(Tier tier) =>
+        tier == Tier.SPlus ? "S+" : tier.ToString();
+
+    private static string GetTierCssKey(Tier tier) =>
+        tier == Tier.SPlus ? "splus" : tier.ToString().ToLowerInvariant();
+
+    private static string FormatModName(string modId)
+    {
+        var name = modId;
+        if (name.StartsWith("MapMod", StringComparison.Ordinal))
+            name = name[6..];
+        else if (name.StartsWith("MapPrefix", StringComparison.Ordinal) || name.StartsWith("MapSuffix", StringComparison.Ordinal))
+            name = name[9..];
+
+        var sb = new System.Text.StringBuilder(name.Length + 8);
+        for (var i = 0; i < name.Length; i++)
+        {
+            if (i > 0 && char.IsUpper(name[i]) && !char.IsUpper(name[i - 1]))
+                sb.Append(' ');
+            sb.Append(name[i]);
+        }
+        return sb.Length > 0 ? sb.ToString() : modId;
+    }
+
+    private static string FormatDuration(TimeSpan ts)
+    {
+        if (ts.TotalHours >= 1)
+            return $"{(int)ts.TotalHours}h {ts.Minutes:D2}m";
+        return $"{ts.Minutes}m {ts.Seconds:D2}s";
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        XpTracking.SessionUpdated -= OnTrackingSessionUpdated;
+        XpTracking.ActivityOccurred -= OnTrackingActivityOccurred;
+    }
+}

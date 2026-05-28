@@ -1,0 +1,336 @@
+@page "/currency/pulse"
+@namespace Sift.UI.Pages
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+
+@inject ICurrencyMarketPulseService MarketPulse
+@inject SiftDbContext DbContext
+@implements IDisposable
+
+<div class="stash-page">
+    <h1 class="text-2xl font-bold text-zinc-100 mb-1">Currency Pulse</h1>
+    <p class="text-sm text-zinc-500 mb-4">new-league strength signals for anchors, crafting pressure, quality, sockets, and corruption currencies</p>
+
+    @if (string.IsNullOrEmpty(_league))
+    {
+        <div class="text-zinc-500 text-sm">Select a league in Authorization first.</div>
+    }
+    else if (_loading)
+    {
+        <div class="text-zinc-400 text-sm">
+            <div class="loading-spinner loading-spinner-sm" style="display:inline-block;vertical-align:middle;margin-right:0.375rem"></div>
+            Loading pulse...
+        </div>
+    }
+    else
+    {
+        <div class="stash-controls" style="margin-bottom: 1rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
+            <button class="stash-btn stash-btn-primary" @onclick="RefreshData">Refresh</button>
+            @if (_snapshot is not null)
+            {
+                <span class="text-xs text-zinc-600">Updated @_snapshot.GeneratedAt.ToLocalTime().ToString("HH:mm:ss")</span>
+                @if (_snapshot.ChaosPerExalted is > 0)
+                {
+                    <span class="text-xs text-zinc-500">@FormatCompact(_snapshot.ChaosPerExalted.Value) c/ex</span>
+                }
+                @if (_snapshot.ExaltedPerDivine is > 0)
+                {
+                    <span class="text-xs text-zinc-500">@FormatCompact(_snapshot.ExaltedPerDivine.Value) ex/div</span>
+                }
+                <span class="text-xs text-green-400">@PulseItems.Count(i => i.Signal is TrendSignal.StrongBuy or TrendSignal.Buy) gaining</span>
+                <span class="text-xs text-red-400">@PulseItems.Count(i => i.Signal is TrendSignal.Sell or TrendSignal.StrongSell) losing</span>
+            }
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="text-red-400 text-sm mb-4">@_error</div>
+        }
+
+        @if (_snapshot is not null)
+        {
+            <div class="stash-table">
+                <div class="stash-table-header">
+                    <span style="width:2rem;flex-shrink:0"></span>
+                    <span style="flex:1.6;min-width:0">Currency</span>
+                    <span style="width:6.5rem;flex-shrink:0;text-align:right">Chaos</span>
+                    <span style="width:6.5rem;flex-shrink:0;text-align:right">Exalt</span>
+                    <span style="width:4rem;flex-shrink:0;text-align:right">7d</span>
+                    <span style="width:4rem;flex-shrink:0;text-align:right">Recent</span>
+                    <span style="width:5rem;flex-shrink:0;text-align:center">Signal</span>
+                    <span style="width:4rem;flex-shrink:0;text-align:center">Trend</span>
+                </div>
+                @foreach (var item in PulseItems)
+                {
+                    <div class="stash-table-row" title="@Tooltip(item)">
+                        <span style="width:2rem;flex-shrink:0">
+                            @if (!string.IsNullOrEmpty(item.Icon))
+                            {
+                                <img src="@ResolveIcon(item.Icon)" class="stash-item-icon" alt="" />
+                            }
+                        </span>
+                        <span style="flex:1.6;min-width:0;overflow:hidden;line-height:1.15" class="text-zinc-200">
+                            <span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">@item.CurrencyName</span>
+                        </span>
+                        <span style="width:6.5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="@ValuationClass(item)">@FormatChaosValuation(item)</span>
+                        <span style="width:6.5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="@ValuationClass(item)">@FormatExaltedValuation(item)</span>
+                        <span style="width:4rem;flex-shrink:0;text-align:right;white-space:nowrap" class="@MoveClass(item.RocPercent)">@FormatMove(item, item.RocPercent)</span>
+                        <span style="width:4rem;flex-shrink:0;text-align:right;white-space:nowrap" class="@MoveClass(item.Roc24hPercent)">@FormatMove(item, item.Roc24hPercent)</span>
+                        <span style="width:5rem;flex-shrink:0;text-align:center;white-space:nowrap">
+                            <span class="@SignalClass(item.Signal) font-semibold text-xs">@SignalLabel(item.Signal)</span>
+                        </span>
+                        <span style="width:4rem;flex-shrink:0;text-align:center">
+                            @if (item.SparklineData is { Length: > 1 })
+                            {
+                                <svg width="56" height="18" viewBox="0 0 56 18" style="display:inline-block;vertical-align:middle">
+                                    <polyline points="@BuildSparklinePath(item.SparklineData)"
+                                              fill="none"
+                                              stroke="@(item.RocPercent >= 0 ? "#4ade80" : "#f87171")"
+                                              stroke-width="1.5" />
+                                </svg>
+                            }
+                            else
+                            {
+                                <span class="text-zinc-700 text-xs">--</span>
+                            }
+                        </span>
+                    </div>
+                }
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private string _league = string.Empty;
+    private bool _loading;
+    private string? _error;
+    private CurrencyMarketPulseSnapshot? _snapshot;
+    private CancellationTokenSource? _loadCts;
+    private bool _loadRequested;
+    private bool _loadStarted;
+    private bool _disposed;
+    private int _loadVersion;
+
+    private IReadOnlyList<CurrencyMarketPulseItem> PulseItems =>
+        _snapshot?.Items ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var setting = await DbContext.Settings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Key == "SelectedLeague");
+        if (setting is not null)
+            _league = setting.Value;
+
+        if (!string.IsNullOrEmpty(_league))
+            _loadRequested = true;
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_loadRequested && !_loadStarted)
+        {
+            _loadStarted = true;
+            _ = StartLoadData();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task RefreshData()
+    {
+        await StartLoadData();
+    }
+
+    private Task StartLoadData()
+    {
+        if (_disposed || string.IsNullOrEmpty(_league))
+            return Task.CompletedTask;
+
+        _loadCts?.Cancel();
+        _loadCts = new CancellationTokenSource();
+        var version = ++_loadVersion;
+        return LoadData(_league, version, _loadCts.Token);
+    }
+
+    private async Task LoadData(string league, int version, CancellationToken ct)
+    {
+        _loading = true;
+        _error = null;
+        await InvokeRenderAsync();
+        await Task.Delay(1, ct);
+
+        try
+        {
+            var snapshot = await MarketPulse.GetPulseAsync(league, ct);
+            ct.ThrowIfCancellationRequested();
+
+            if (_disposed || version != _loadVersion)
+                return;
+
+            _snapshot = snapshot;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && version == _loadVersion)
+                _error = $"Failed to load currency pulse: {ex.Message}";
+        }
+        finally
+        {
+            if (!_disposed && version == _loadVersion)
+            {
+                _loading = false;
+                await InvokeRenderAsync();
+            }
+        }
+    }
+
+    private Task InvokeRenderAsync() =>
+        _disposed ? Task.CompletedTask : InvokeAsync(StateHasChanged);
+
+    private static string FormatChaos(double? value)
+    {
+        if (value is not > 0)
+            return "--";
+
+        if (value >= 100) return $"{value.Value:N0} c";
+        if (value >= 10) return $"{value.Value:N1} c";
+        if (value >= 1) return $"{value.Value:N2} c";
+        return $"{value.Value:N3} c";
+    }
+
+    private static string FormatExalted(double? value)
+    {
+        if (value is not > 0)
+            return "--";
+
+        if (value >= 1000) return $"{value.Value:N0} ex";
+        if (value >= 100) return $"{value.Value:N0} ex";
+        if (value >= 10) return $"{value.Value:N1} ex";
+        if (value >= 1) return $"{value.Value:N2} ex";
+        if (value >= 0.01) return $"{value.Value:N3} ex";
+        return $"{value.Value:0.####} ex";
+    }
+
+    private static string FormatChaosValuation(CurrencyMarketPulseItem item) =>
+        FormatValuation(item, FormatChaos(item.ChaosValue));
+
+    private static string FormatExaltedValuation(CurrencyMarketPulseItem item) =>
+        FormatValuation(item, FormatExalted(item.ExaltedValue));
+
+    private static string FormatValuation(CurrencyMarketPulseItem item, string value)
+    {
+        if (value == "--")
+            return value;
+
+        var arrow = TrendArrow(item);
+        return string.IsNullOrEmpty(arrow) ? value : $"{arrow} {value}";
+    }
+
+    private static string FormatCompact(double value)
+    {
+        if (value >= 1000) return $"{value / 1000.0:N1}K";
+        if (value >= 100) return value.ToString("N0");
+        if (value >= 10) return value.ToString("N1");
+        if (value >= 1) return value.ToString("N2");
+        if (value > 0) return value.ToString("N3");
+        return "--";
+    }
+
+    private static string FormatMove(CurrencyMarketPulseItem item, double value)
+    {
+        if (!item.HasSparkline)
+            return "--";
+
+        return value >= 0 ? $"+{value:F0}%" : $"{value:F0}%";
+    }
+
+    private static string MoveClass(double value) =>
+        value > 0.5 ? "text-green-400" : value < -0.5 ? "text-red-400" : "text-zinc-500";
+
+    private static string ValuationClass(CurrencyMarketPulseItem item)
+    {
+        if (!item.HasData)
+            return "text-zinc-600";
+
+        return item.HasSparkline ? MoveClass(item.RocPercent) : "text-zinc-300";
+    }
+
+    private static string TrendArrow(CurrencyMarketPulseItem item)
+    {
+        if (!item.HasSparkline)
+            return string.Empty;
+
+        return item.RocPercent switch
+        {
+            > 0.5 => "\u25B2",
+            < -0.5 => "\u25BC",
+            _ => "\u2192"
+        };
+    }
+
+    private static string SignalClass(TrendSignal? signal) => signal switch
+    {
+        TrendSignal.StrongBuy => "text-green-400",
+        TrendSignal.Buy => "text-green-300",
+        TrendSignal.Hold => "text-zinc-400",
+        TrendSignal.Sell => "text-red-300",
+        TrendSignal.StrongSell => "text-red-400",
+        _ => "text-zinc-600"
+    };
+
+    private static string SignalLabel(TrendSignal? signal) => signal switch
+    {
+        TrendSignal.StrongBuy => "Strong",
+        TrendSignal.Buy => "Gaining",
+        TrendSignal.Hold => "Flat",
+        TrendSignal.Sell => "Losing",
+        TrendSignal.StrongSell => "Dumping",
+        _ => "No data"
+    };
+
+    private static string Tooltip(CurrencyMarketPulseItem item) =>
+        string.IsNullOrWhiteSpace(item.Reasoning)
+            ? item.Note
+            : $"{item.Reasoning} {item.Note}";
+
+    private static string ResolveIcon(string url)
+    {
+        if (url.StartsWith('/'))
+            return $"https://web.poecdn.com{url}";
+        return url;
+    }
+
+    private static string BuildSparklinePath(double[] data)
+    {
+        if (data.Length < 2) return "";
+
+        var min = data.Min();
+        var max = data.Max();
+        var range = max - min;
+        if (range < 0.001) range = 1;
+
+        var points = new List<string>();
+        for (var i = 0; i < data.Length; i++)
+        {
+            var x = 56.0 * i / (data.Length - 1);
+            var y = 18.0 - 16.0 * (data[i] - min) / range;
+            points.Add($"{x:F1},{y:F1}");
+        }
+
+        return string.Join(" ", points);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}

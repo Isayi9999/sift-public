@@ -1,0 +1,95 @@
+@namespace Sift.UI.Components
+@using Sift.Core.Interfaces
+
+@inject IOAuthService OAuthService
+@inject IOAuthTokenStorage TokenStorage
+
+<div class="oauth-section">
+    <div class="oauth-status">
+        @if (OAuthService.IsAuthorizedForStash)
+        {
+            <span class="oauth-status-dot oauth-status-connected"></span>
+            <span class="text-sm text-green-400">Connected</span>
+        }
+        else
+        {
+            <span class="oauth-status-dot oauth-status-disconnected"></span>
+            <span class="text-sm text-zinc-400">Not Connected</span>
+        }
+    </div>
+
+    @if (!string.IsNullOrEmpty(_statusMessage))
+    {
+        <div class="text-sm @(_isError ? "text-red-400" : "text-zinc-400")" style="margin-top:0.5rem">
+            @_statusMessage
+        </div>
+    }
+
+    <div style="margin-top:0.75rem">
+        @if (_isAuthenticating)
+        {
+            <button class="oauth-btn" disabled>
+                <div class="loading-spinner loading-spinner-sm" style="display:inline-block;vertical-align:middle;margin-right:0.375rem"></div>
+                Waiting for browser...
+            </button>
+        }
+        else if (OAuthService.IsAuthorizedForStash)
+        {
+            <button class="oauth-btn oauth-btn-secondary" @onclick="Disconnect">Disconnect</button>
+        }
+        else
+        {
+            <button class="oauth-btn" @onclick="Connect">Connect GGG Account</button>
+        }
+    </div>
+</div>
+
+@code {
+    private bool _isAuthenticating;
+    private string? _statusMessage;
+    private bool _isError;
+
+    private async Task Connect()
+    {
+        _isAuthenticating = true;
+        _statusMessage = "Waiting for browser authorization...";
+        _isError = false;
+        StateHasChanged();
+
+        try
+        {
+            var success = await OAuthService.StartAuthorizationAsync();
+            if (success)
+            {
+                _statusMessage = null;
+            }
+            else
+            {
+                _statusMessage = "Authorization failed or timed out.";
+                _isError = true;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _statusMessage = "Authorization was cancelled.";
+            _isError = true;
+        }
+        catch (Exception ex)
+        {
+            _statusMessage = $"Error: {ex.Message}";
+            _isError = true;
+        }
+        finally
+        {
+            _isAuthenticating = false;
+            StateHasChanged();
+        }
+    }
+
+    private void Disconnect()
+    {
+        TokenStorage.ClearTokens();
+        _statusMessage = null;
+        _isError = false;
+    }
+}

@@ -1,0 +1,782 @@
+@page "/leveling"
+@namespace Sift.UI.Pages
+@using System.Globalization
+@using System.Text.Json
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Core.Services
+@using Sift.Data
+@using Sift.Data.Entities
+@inject IXpTrackingService XpTracking
+@inject ICharacterApiClient CharacterApi
+@inject IOAuthService OAuth
+@inject IDbContextFactory<SiftDbContext> DbFactory
+@inject IMemoryReaderSettingsService MemoryReaderSettings
+@implements IDisposable
+
+<div class="leveling-page">
+    <div class="leveling-sticky-header">
+        <div class="leveling-title-row">
+            <h1 class="text-2xl font-bold text-zinc-100" style="margin:0">Leveling</h1>
+            @if (!OAuth.IsAuthorizedForCharacters)
+            {
+                <span class="auth-badge auth-badge-warn" title="Connect on Authorization to load account characters and current XP">Character API not authorized</span>
+            }
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <span class="text-sm" style="color:#ef4444">@_error</span>
+            }
+        </div>
+        <section class="leveling-panel leveling-top-panel">
+            <div class="leveling-character-row">
+                @if (OAuth.IsAuthorizedForCharacters)
+                {
+                    <select class="xp-char-select" value="@_selectedCharacter" @onchange="OnCharacterChanged" disabled="@_loadingCharacters">
+                        <option value="">Select character...</option>
+                        @foreach (var c in _characters)
+                        {
+                            <option value="@c.Name">@c.Name - Lv @c.Level @c.Class (@c.League)</option>
+                        }
+                    </select>
+                    <button class="leveling-btn" @onclick="RefreshCharactersAsync" disabled="@_loadingCharacters">
+                        @(_loadingCharacters ? "Refreshing..." : "Refresh XP")
+                    </button>
+                }
+                else
+                {
+                    <input class="leveling-manual-character"
+                           value="@_manualCharacter"
+                           @oninput="e => _manualCharacter = e.Value?.ToString() ?? string.Empty"
+                           placeholder="Character name"
+                           maxlength="80" />
+                    <button class="leveling-btn" @onclick="UseManualCharacter" disabled="@string.IsNullOrWhiteSpace(_manualCharacter)">Use</button>
+                }
+            </div>
+
+            @if (CurrentXp is { } xp)
+            {
+                <div class="leveling-xp-card">
+                    <div class="leveling-xp-meta">
+                        <div>
+                            <div class="leveling-xp-name">@xp.Name</div>
+                            <div class="leveling-xp-sub">@xp.ClassName @if (!string.IsNullOrEmpty(xp.League))
+                                {<span>- @xp.League</span>}</div>
+                        </div>
+                        <div class="leveling-xp-current">
+                            <span>@FormatXp(xp.Experience)</span>
+                            <span class="leveling-xp-sub">current XP</span>
+                        </div>
+                    </div>
+                    <div class="xp-level-bar-container leveling-xp-bar-container">
+                        <div class="xp-level-bar">
+                            <div class="xp-level-bar-fill" style="width:@(GetPercent(xp).ToString("F2", CultureInfo.InvariantCulture))%"></div>
+                        </div>
+                        <div class="xp-level-bar-label">Level @xp.Level @(xp.Level < 100 ? $"-> {xp.Level + 1}" : "- Max")</div>
+                    </div>
+                    @if (_memoryReadingEnabled)
+                    {
+                        <div class="leveling-live-zone-row">
+                            <div class="leveling-current-zone @(HasCurrentZone ? "" : "leveling-current-zone-missing")">
+                                <span class="leveling-current-zone-label">Current zone</span>
+                                <span>@CurrentZoneLabel</span>
+                            </div>
+                            <label class="leveling-auto-zone-toggle @(HasCurrentZone ? "" : "leveling-auto-zone-toggle-disabled")" title="@AutoZoneTitle">
+                                <input type="checkbox"
+                                       checked="@AutoZoneEnabled"
+                                       @onchange="OnAutoZoneChanged"
+                                       disabled="@(!HasCurrentZone)" />
+                                <span>Auto zone</span>
+                            </label>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="leveling-empty-xp">
+                    @if (string.IsNullOrWhiteSpace(_selectedCharacter))
+                    {
+                        <span>Select a character to track checklist progress. Authorize character access to show current XP.</span>
+                    }
+                    else
+                    {
+                        <span>Tracking checklist progress for @_selectedCharacter. Authorize character access to show current XP.</span>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="leveling-panel leveling-filter-panel">
+            <div class="leveling-filter-row">
+                <input class="leveling-search"
+                       value="@_search"
+                       @oninput="OnSearchChanged"
+                       placeholder="Filter by reward, zone, item, level..." />
+                <select class="leveling-filter-select" @bind="_actFilter">
+                    <option value="">All acts</option>
+                    @foreach (var act in LevelingRewardCatalog.Acts)
+                    {
+                        <option value="@act">@act</option>
+                    }
+                </select>
+                <select class="leveling-filter-select" @bind="_kindFilter">
+                    <option value="">All rewards</option>
+                    @foreach (var kind in Enum.GetValues<LevelingRewardKind>())
+                    {
+                        <option value="@kind.ToString()">@KindLabel(kind)</option>
+                    }
+                </select>
+                <label class="xp-checkbox-toggle" title="Only show rewards not checked off for this character">
+                    <input type="checkbox" @bind="_incompleteOnly" />
+                    <span>Incomplete</span>
+                </label>
+            </div>
+            <div class="leveling-quick-row">
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("skill gem")'>Skill Gems</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("support gem")'>Support Gems</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("jeweller")'>Jewellers</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("exalted orb")'>Exalted Orb</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("regal orb")'>Regal Orb</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("alchemy")'>Alchemy</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("rune")'>Runes</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("chaos orb")'>Chaos</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("vaal orb")'>Vaal</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("currency")'>Currency</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("spirit")'>Spirit</button>
+                <button class="leveling-chip" @onclick='() => SetQuickSearch("skill points")'>Skill Points</button>
+                @if (!string.IsNullOrWhiteSpace(_zoneFilter) && !AutoZoneEnabled)
+                {
+                    <button class="leveling-chip leveling-chip-active" @onclick="ClearZoneFilter">Zone: @_zoneFilter</button>
+                }
+                <button class="leveling-chip" @onclick="ClearFilters">Clear</button>
+            </div>
+        </section>
+
+        <section class="leveling-summary-row">
+            <div class="leveling-summary-card">
+                <span class="leveling-summary-number">@CompletedCount</span>
+                <span class="leveling-summary-label">completed</span>
+            </div>
+            <div class="leveling-summary-card">
+                <span class="leveling-summary-number">@RemainingCount</span>
+                <span class="leveling-summary-label">remaining</span>
+            </div>
+            @if (NextTarget is { } next)
+            {
+                <div class="leveling-next-card">
+                    <span class="leveling-next-label">Next target</span>
+                    <strong>@next.Reward</strong>
+                    <span>@next.Act - @next.Zone</span>
+                </div>
+            }
+        </section>
+    </div>
+
+    <div class="leveling-shell">
+        <section class="leveling-list">
+            @if (FilteredRewards.Count == 0)
+            {
+                <div class="leveling-empty-state">No rewards match the current filters.</div>
+            }
+            else
+            {
+                @foreach (var actGroup in FilteredRewards.GroupBy(r => r.Act))
+                {
+                    <div class="leveling-act-group" @key="actGroup.Key">
+                        <div class="leveling-act-heading">@actGroup.Key</div>
+                        @foreach (var zoneGroup in actGroup.GroupBy(r => r.Zone))
+                        {
+                            var zoneRewards = zoneGroup.ToList();
+                            var zoneName = zoneGroup.Key;
+                            var zoneKey = $"{actGroup.Key}|{zoneName}";
+                            var remainingInZone = zoneRewards.Count(r => !_completed.Contains(r.Id));
+                            <div class="leveling-zone-group" @key="zoneKey">
+                                <button type="button"
+                                        class="leveling-zone-heading @(ZoneMatches(zoneName, EffectiveZoneFilter) ? "leveling-zone-heading-active" : "")"
+                                        @onclick="() => SetZoneFilter(zoneName)">
+                                    <span class="leveling-zone-heading-main">
+                                        <span class="leveling-zone-name">@zoneName</span>
+                                        <span class="leveling-zone-count">@(remainingInZone == 0 ? "done" : $"{remainingInZone} left")</span>
+                                    </span>
+                                </button>
+                                @foreach (var reward in zoneRewards)
+                                {
+                                    var completed = _completed.Contains(reward.Id);
+                                    <article @key="reward.Id" class="leveling-reward-row @(completed ? "leveling-reward-done" : "")">
+                                        <label class="leveling-check">
+                                            <input type="checkbox"
+                                                   checked="@completed"
+                                                   @onchange="e => SetCompletedAsync(reward.Id, GetBool(e.Value))" />
+                                        </label>
+                                        <div class="leveling-reward-main">
+                                            <div class="leveling-reward-line">
+                                                <div class="leveling-reward-kind-slot">
+                                                    <span class="leveling-kind leveling-kind-@KindCss(reward.Kind)">@KindLabel(reward.Kind)</span>
+                                                </div>
+                                                <div class="leveling-reward-level-slot">
+                                                    @if (reward.GemLevel.HasValue)
+                                                    {
+                                                        <span class="leveling-gem-level">@DisplayGemLevel(reward)</span>
+                                                    }
+                                                </div>
+                                                <div class="leveling-reward-copy">
+                                                    <span class="leveling-reward-title">@DisplayRewardName(reward)</span>
+                                                    <span class="leveling-objective">@reward.Objective</span>
+                                                </div>
+                                            </div>
+                                            @if (reward.ChoiceOptions.Count > 0)
+                                            {
+                                                <select class="leveling-choice-select"
+                                                        value="@GetChoice(reward.Id)"
+                                                        @onchange="e => SetChoiceAsync(reward.Id, e.Value?.ToString())">
+                                                    <option value="">Choose...</option>
+                                                    @foreach (var option in reward.ChoiceOptions)
+                                                    {
+                                                        <option value="@option">@option</option>
+                                                    }
+                                                </select>
+                                            }
+                                        </div>
+                                    </article>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </section>
+    </div>
+</div>
+
+@code {
+    private const string LastCharacterKey = "XpTracker.LastCharacter";
+    private const string AutoZoneKey = "Leveling.AutoZone";
+    private const string ProgressKeyPrefix = "Leveling.Progress.";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private IReadOnlyList<CharacterSummary> _characters = [];
+    private readonly HashSet<string> _completed = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _choices = new(StringComparer.Ordinal);
+    private string _selectedCharacter = "";
+    private string _manualCharacter = "";
+    private string _search = "";
+    private string _actFilter = "";
+    private string _kindFilter = "";
+    private string _zoneFilter = "";
+    private bool _autoFilterCurrentZone;
+    private bool _incompleteOnly;
+    private bool _loadingCharacters;
+    private bool _startingLiveTracking;
+    private bool _memoryReadingEnabled;
+    private string? _error;
+    private bool _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        MemoryReaderSettings.Changed += OnMemorySettingsChanged;
+        var memorySettings = await MemoryReaderSettings.LoadAsync();
+        _memoryReadingEnabled = memorySettings.CanReadMemory;
+
+        if (XpTracking.ActiveCharacter is not null)
+            _selectedCharacter = XpTracking.ActiveCharacter;
+        else
+            _selectedCharacter = await LoadLastCharacterAsync() ?? "";
+
+        _manualCharacter = _selectedCharacter;
+        _autoFilterCurrentZone = await LoadBoolSettingAsync(AutoZoneKey, fallback: false);
+        await LoadProgressAsync();
+
+        XpTracking.SessionUpdated += OnSessionUpdated;
+        XpTracking.ActivityOccurred += OnActivityOccurred;
+
+        if (OAuth.IsAuthorizedForCharacters)
+            await RefreshCharactersAsync();
+        else if (_memoryReadingEnabled)
+            await EnsureLiveTrackingForSelectedCharacterAsync(switchCharacter: false);
+    }
+
+    private CurrentXpSnapshot? CurrentXp
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_selectedCharacter))
+                return null;
+
+            if (XpTracking.CurrentSession is { } session &&
+                string.Equals(session.CharacterName, _selectedCharacter, StringComparison.OrdinalIgnoreCase))
+            {
+                return new CurrentXpSnapshot(
+                    session.CharacterName,
+                    "",
+                    "",
+                    session.Level,
+                    session.CurrentXp);
+            }
+
+            var summary = _characters.FirstOrDefault(c =>
+                string.Equals(c.Name, _selectedCharacter, StringComparison.OrdinalIgnoreCase));
+            return summary is null ? null : new CurrentXpSnapshot(summary.Name, summary.Class, summary.League, summary.Level, summary.Experience);
+        }
+    }
+
+    private IReadOnlyList<LevelingReward> FilteredRewards => LevelingRewardCatalog.Rewards
+        .Where(MatchesFilters)
+        .OrderBy(r => r.Order)
+        .ToList();
+
+    private int CompletedCount => LevelingRewardCatalog.Rewards.Count(r => _completed.Contains(r.Id));
+    private int RemainingCount => LevelingRewardCatalog.Rewards.Count - CompletedCount;
+    private LevelingReward? NextTarget => FilteredRewards.FirstOrDefault(r => !_completed.Contains(r.Id));
+    private string CurrentZone => ZoneClassifier.ToDisplayName(XpTracking.CurrentZone ?? "");
+    private bool HasCurrentZone => !string.IsNullOrWhiteSpace(CurrentZone);
+    private string CurrentZoneLabel => HasCurrentZone ? CurrentZone : "Not detected";
+    private string AutoZoneTitle => HasCurrentZone
+        ? "Keep the checklist filtered to the live current zone"
+        : "Waiting for the tracker to report the current zone";
+    private bool AutoZoneEnabled
+    {
+        get => _memoryReadingEnabled && _autoFilterCurrentZone && HasCurrentZone;
+    }
+    private string EffectiveZoneFilter => AutoZoneEnabled ? CurrentZone : _zoneFilter;
+
+    private async Task RefreshCharactersAsync()
+    {
+        _loadingCharacters = true;
+        _error = null;
+        try
+        {
+            var allChars = await CharacterApi.GetCharactersAsync();
+            _characters = allChars
+                .OrderByDescending(c => c.Level)
+                .ThenBy(c => c.Name)
+                .ToList();
+
+            if (string.IsNullOrWhiteSpace(_selectedCharacter))
+            {
+                var saved = await LoadLastCharacterAsync();
+                if (!string.IsNullOrWhiteSpace(saved))
+                    _selectedCharacter = saved;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_selectedCharacter) &&
+                _characters.All(c => !string.Equals(c.Name, _selectedCharacter, StringComparison.OrdinalIgnoreCase)))
+            {
+                _characters = _characters.Prepend(new CharacterSummary(_selectedCharacter, "", 0, 0, "")).ToList();
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to load characters: {ex.Message}";
+        }
+        finally
+        {
+            _loadingCharacters = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+
+        if (_memoryReadingEnabled)
+            await EnsureLiveTrackingForSelectedCharacterAsync(switchCharacter: false);
+    }
+
+    private async Task OnCharacterChanged(ChangeEventArgs e)
+    {
+        _selectedCharacter = e.Value?.ToString() ?? "";
+        _manualCharacter = _selectedCharacter;
+        await SaveLastCharacterAsync(_selectedCharacter);
+        await LoadProgressAsync();
+        await EnsureLiveTrackingForSelectedCharacterAsync(switchCharacter: true);
+    }
+
+    private async Task UseManualCharacter()
+    {
+        _selectedCharacter = _manualCharacter.Trim();
+        await SaveLastCharacterAsync(_selectedCharacter);
+        await LoadProgressAsync();
+        await EnsureLiveTrackingForSelectedCharacterAsync(switchCharacter: true);
+    }
+
+    private async Task EnsureLiveTrackingForSelectedCharacterAsync(bool switchCharacter)
+    {
+        if (_disposed || !_memoryReadingEnabled || _startingLiveTracking || string.IsNullOrWhiteSpace(_selectedCharacter))
+            return;
+
+        if (XpTracking.IsTracking)
+        {
+            if (string.Equals(XpTracking.ActiveCharacter, _selectedCharacter, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (!switchCharacter)
+                return;
+        }
+
+        _startingLiveTracking = true;
+        try
+        {
+            await XpTracking.StartTrackingAsync(_selectedCharacter);
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to start live tracking: {ex.Message}";
+        }
+        finally
+        {
+            _startingLiveTracking = false;
+            if (!_disposed)
+                await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void OnSearchChanged(ChangeEventArgs e) =>
+        _search = e.Value?.ToString() ?? "";
+
+    private void SetQuickSearch(string query)
+    {
+        _search = query;
+        _zoneFilter = "";
+        _incompleteOnly = true;
+    }
+
+    private void SetZoneFilter(string zone)
+    {
+        DisableAutoZone();
+        _zoneFilter = zone.Trim();
+        _search = "";
+        _incompleteOnly = true;
+    }
+
+    private void ClearZoneFilter()
+    {
+        DisableAutoZone();
+        _zoneFilter = "";
+    }
+
+    private void ClearFilters()
+    {
+        _search = "";
+        _actFilter = "";
+        _kindFilter = "";
+        _zoneFilter = "";
+        DisableAutoZone();
+        _incompleteOnly = false;
+    }
+
+    private async Task OnAutoZoneChanged(ChangeEventArgs e)
+    {
+        if (!_memoryReadingEnabled)
+            return;
+
+        _autoFilterCurrentZone = GetBool(e.Value);
+        await SaveSettingAsync(AutoZoneKey, _autoFilterCurrentZone ? "true" : "false");
+    }
+
+    private void OnMemorySettingsChanged(MemoryReaderSettings settings)
+    {
+        if (_disposed)
+            return;
+
+        _ = InvokeAsync(async () =>
+        {
+            var wasEnabled = _memoryReadingEnabled;
+            _memoryReadingEnabled = settings.CanReadMemory;
+            if (!_memoryReadingEnabled)
+            {
+                XpTracking.StopTracking();
+            }
+            else if (!wasEnabled)
+            {
+                await EnsureLiveTrackingForSelectedCharacterAsync(switchCharacter: false);
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private void DisableAutoZone()
+    {
+        if (!_autoFilterCurrentZone)
+            return;
+
+        _autoFilterCurrentZone = false;
+        _ = SaveSettingAsync(AutoZoneKey, "false");
+    }
+
+    private async Task LoadProgressAsync()
+    {
+        _completed.Clear();
+        _choices.Clear();
+
+        if (string.IsNullOrWhiteSpace(_selectedCharacter))
+            return;
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await db.Database.EnsureCreatedAsync();
+            var setting = await db.Settings
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Key == ProgressKey(_selectedCharacter));
+
+            if (setting is null || string.IsNullOrWhiteSpace(setting.Value))
+                return;
+
+            var dto = JsonSerializer.Deserialize<LevelingProgressDto>(setting.Value, JsonOptions);
+            if (dto is null)
+                return;
+
+            foreach (var id in dto.CompletedIds)
+                _completed.Add(id);
+            foreach (var (key, value) in dto.Choices)
+                _choices[key] = value;
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to load leveling progress: {ex.Message}";
+        }
+    }
+
+    private async Task SaveProgressAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_selectedCharacter))
+            return;
+
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await db.Database.EnsureCreatedAsync();
+            var key = ProgressKey(_selectedCharacter);
+            var value = JsonSerializer.Serialize(
+                new LevelingProgressDto
+                {
+                    CompletedIds = _completed.OrderBy(id => id, StringComparer.Ordinal).ToList(),
+                    Choices = _choices
+                        .Where(kvp => !string.IsNullOrWhiteSpace(kvp.Value))
+                        .OrderBy(kvp => kvp.Key, StringComparer.Ordinal)
+                        .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.Ordinal)
+                },
+                JsonOptions);
+
+            var setting = await db.Settings.FirstOrDefaultAsync(s => s.Key == key);
+            if (setting is not null)
+                setting.Value = value;
+            else
+                db.Settings.Add(new SettingEntity { Key = key, Value = value });
+
+            await db.SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Failed to save leveling progress: {ex.Message}";
+        }
+    }
+
+    private async Task SetCompletedAsync(string rewardId, bool completed)
+    {
+        if (completed)
+            _completed.Add(rewardId);
+        else
+            _completed.Remove(rewardId);
+
+        await SaveProgressAsync();
+    }
+
+    private async Task SetChoiceAsync(string rewardId, string? choice)
+    {
+        if (string.IsNullOrWhiteSpace(choice))
+            _choices.Remove(rewardId);
+        else
+            _choices[rewardId] = choice;
+
+        await SaveProgressAsync();
+    }
+
+    private bool MatchesFilters(LevelingReward reward)
+    {
+        if (!string.IsNullOrWhiteSpace(_actFilter) &&
+            !string.Equals(reward.Act, _actFilter, StringComparison.Ordinal))
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(_kindFilter) &&
+            (!Enum.TryParse<LevelingRewardKind>(_kindFilter, out var kind) || reward.Kind != kind))
+            return false;
+
+        if (!string.IsNullOrWhiteSpace(EffectiveZoneFilter) && !ZoneMatches(reward.Zone, EffectiveZoneFilter))
+            return false;
+
+        if (_incompleteOnly && _completed.Contains(reward.Id))
+            return false;
+
+        if (string.IsNullOrWhiteSpace(_search))
+            return true;
+
+        var haystack = string.Join(' ',
+            reward.Act,
+            reward.Zone,
+            reward.Objective,
+            reward.Reward,
+            KindLabel(reward.Kind),
+            reward.GemLevel.HasValue ? $"level {reward.GemLevel} gem lvl {reward.GemLevel}" : "",
+            string.Join(' ', reward.SearchTags),
+            string.Join(' ', reward.ChoiceOptions));
+
+        return _search
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .All(term => haystack.Contains(term, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static bool ZoneMatches(string zone, string filter)
+    {
+        return ZoneClassifier.NamesMatch(zone, filter);
+    }
+
+    private async Task<string?> LoadLastCharacterAsync()
+    {
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await db.Database.EnsureCreatedAsync();
+            return (await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == LastCharacterKey))?.Value;
+        }
+        catch { return null; }
+    }
+
+    private async Task<bool> LoadBoolSettingAsync(string key, bool fallback)
+    {
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await db.Database.EnsureCreatedAsync();
+            var value = (await db.Settings.AsNoTracking().FirstOrDefaultAsync(s => s.Key == key))?.Value;
+            if (string.IsNullOrWhiteSpace(value))
+                return fallback;
+
+            return string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return fallback; }
+    }
+
+    private async Task SaveLastCharacterAsync(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return;
+
+        await SaveSettingAsync(LastCharacterKey, name);
+    }
+
+    private async Task SaveSettingAsync(string key, string value)
+    {
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await db.Database.EnsureCreatedAsync();
+            var setting = await db.Settings.FirstOrDefaultAsync(s => s.Key == key);
+            if (setting is not null)
+                setting.Value = value;
+            else
+                db.Settings.Add(new SettingEntity { Key = key, Value = value });
+            await db.SaveChangesAsync();
+        }
+        catch { }
+    }
+
+    private static string ProgressKey(string character) =>
+        ProgressKeyPrefix + character.Trim().ToLowerInvariant();
+
+    private static bool GetBool(object? value) =>
+        value is bool b && b;
+
+    private string GetChoice(string rewardId) =>
+        _choices.GetValueOrDefault(rewardId, "");
+
+    private static double GetPercent(CurrentXpSnapshot snapshot) =>
+        snapshot.Level is <= 0 or >= 100
+            ? 0
+            : Poe2XpTable.GetPercentToNextLevel(snapshot.Level, snapshot.Experience);
+
+    private static string FormatXp(double xp)
+    {
+        if (xp < 0) return $"-{FormatXp(-xp)}";
+        return xp switch
+        {
+            >= 1_000_000_000 => $"{xp / 1_000_000_000:F1}B",
+            >= 1_000_000 => $"{xp / 1_000_000:F1}M",
+            >= 1_000 => $"{xp / 1_000:F1}K",
+            _ => $"{xp:F0}"
+        };
+    }
+
+    private static string FormatXp(long xp) => FormatXp((double)xp);
+
+    private static string DisplayRewardName(LevelingReward reward)
+    {
+        if (!reward.GemLevel.HasValue || reward.Kind is not (LevelingRewardKind.SkillGem or LevelingRewardKind.SupportGem or LevelingRewardKind.SpiritGem))
+            return reward.Reward;
+
+        var markerStart = reward.Reward.IndexOf(" (Level ", StringComparison.OrdinalIgnoreCase);
+        if (markerStart < 0)
+            return reward.Reward;
+
+        var markerEnd = reward.Reward.IndexOf(')', markerStart);
+        return markerEnd < 0
+            ? reward.Reward
+            : reward.Reward.Remove(markerStart, markerEnd - markerStart + 1);
+    }
+
+    private static string DisplayGemLevel(LevelingReward reward)
+    {
+        var levelText = reward.GemLevel?.ToString(CultureInfo.InvariantCulture) ?? "";
+        const string marker = "(Level ";
+        var markerStart = reward.Reward.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (markerStart >= 0)
+        {
+            var levelStart = markerStart + marker.Length;
+            var markerEnd = reward.Reward.IndexOf(')', levelStart);
+            if (markerEnd > levelStart)
+            {
+                levelText = reward.Reward[levelStart..markerEnd].Replace(" or ", "/", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return $"Lvl {levelText}";
+    }
+
+    private static string KindLabel(LevelingRewardKind kind) => kind switch
+    {
+        LevelingRewardKind.SkillGem => "Skill Gem",
+        LevelingRewardKind.SupportGem => "Support Gem",
+        LevelingRewardKind.SpiritGem => "Spirit Gem",
+        _ => kind.ToString()
+    };
+
+    private static string KindCss(LevelingRewardKind kind) =>
+        kind.ToString().ToLowerInvariant();
+
+    private void OnSessionUpdated(XpSessionState state)
+    {
+        if (string.Equals(state.CharacterName, _selectedCharacter, StringComparison.OrdinalIgnoreCase) && !_disposed)
+            _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnActivityOccurred(ActivityEvent activity)
+    {
+        if (activity is ActivityEvent.ZoneChange && !_disposed)
+            _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        MemoryReaderSettings.Changed -= OnMemorySettingsChanged;
+        XpTracking.SessionUpdated -= OnSessionUpdated;
+        XpTracking.ActivityOccurred -= OnActivityOccurred;
+    }
+
+    private sealed class LevelingProgressDto
+    {
+        public List<string> CompletedIds { get; set; } = [];
+        public Dictionary<string, string> Choices { get; set; } = new(StringComparer.Ordinal);
+    }
+
+    private sealed record CurrentXpSnapshot(string Name, string ClassName, string League, int Level, long Experience);
+}

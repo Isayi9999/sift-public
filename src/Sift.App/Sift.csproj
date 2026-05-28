@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <TargetFramework>net10.0-windows</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <UseWPF>true</UseWPF>
+        <RootNamespace>Sift.App</RootNamespace>
+        <AssemblyName>Sift</AssemblyName>
+        <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+        <StartupObject>Sift.App.Program</StartupObject>
+        <ApplicationIcon>Resources\sift-chest.ico</ApplicationIcon>
+        <RestoreEnablePackagePruning>false</RestoreEnablePackagePruning>
+        <EnableMemoryReader Condition="'$(EnableMemoryReader)' == ''">true</EnableMemoryReader>
+        <DefineConstants Condition="'$(EnableMemoryReader)' == 'true'">$(DefineConstants);ENABLE_MEMORY_READER</DefineConstants>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="10.0.0-preview.2.25165.1" />
+        <PackageReference Include="H.NotifyIcon.Wpf" Version="2.3.0" />
+        <PackageReference Include="Serilog.Extensions.Hosting" Version="9.0.0" />
+        <PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
+        <PackageReference Include="Serilog.Sinks.Debug" Version="3.0.0" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0-preview.1.25080.5" />
+        <PackageReference Include="System.Drawing.Common" Version="10.0.0-preview.2.25163.9" />
+        <PackageReference Include="Velopack" Version="0.0.1298" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <EmbeddedResource Include="Resources\sift-chest.png" />
+        <EmbeddedResource Include="Resources\divine_ching.mp3" />
+        <EmbeddedResource Include="Resources\other_ching.mp3" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Sift.UI\Sift.UI.csproj" />
+        <ProjectReference Include="..\Sift.API\Sift.API.csproj" />
+        <ProjectReference Include="..\Sift.Data\Sift.Data.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(EnableMemoryReader)' == 'true'">
+        <ProjectReference Include="..\Sift.Memory\Sift.Memory.csproj" />
+    </ItemGroup>
+
+</Project>

@@ -1,0 +1,359 @@
+@page "/currency/arbitrage"
+@namespace Sift.UI.Pages
+@using Microsoft.EntityFrameworkCore
+@using Sift.Core.Interfaces
+@using Sift.Core.Models
+@using Sift.Data
+
+@inject ICurrencyArbitrageScanner CurrencyArbitrageScanner
+@inject SiftDbContext DbContext
+@implements IDisposable
+
+<div class="stash-page">
+    <h1 class="text-2xl font-bold text-zinc-100 mb-1">Currency Arbitrage</h1>
+    <p class="text-sm text-zinc-500 mb-4">poe.ninja exchange routes, gold efficiency, and 3-to-1 recipe edges</p>
+
+    @if (string.IsNullOrEmpty(_league))
+    {
+        <div class="text-zinc-500 text-sm">Select a league in Authorization first.</div>
+    }
+    else if (_loading)
+    {
+        <div class="text-zinc-400 text-sm">
+            <div class="loading-spinner loading-spinner-sm" style="display:inline-block;vertical-align:middle;margin-right:0.375rem"></div>
+            Scanning arbitrage...
+        </div>
+    }
+    else
+    {
+        <div class="stash-controls" style="margin-bottom: 1rem; display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;">
+            <span class="text-sm text-zinc-400">I have</span>
+            <select class="stash-filter-select" @bind="_startingCurrency" @bind:after="RefreshData">
+                @foreach (var currency in CurrencyOptions)
+                {
+                    <option value="@currency">@currency</option>
+                }
+            </select>
+            <span class="text-sm text-zinc-400">I want</span>
+            <select class="stash-filter-select" @bind="_targetCurrency" @bind:after="RefreshData">
+                @foreach (var currency in CurrencyOptions)
+                {
+                    <option value="@currency">@currency</option>
+                }
+            </select>
+            <span class="text-sm text-zinc-400">Min volume</span>
+            <input class="stash-filter-select" style="width:5rem" type="number" min="0" step="1" @bind="_minVolume" @bind:after="RefreshData" />
+            <span class="text-sm text-zinc-500">/hr</span>
+            <span class="text-sm text-zinc-400">Max gold</span>
+            <input class="stash-filter-select" style="width:5rem" type="number" min="0" step="1" @bind="_maxGoldK" @bind:after="RefreshData" />
+            <span class="text-sm text-zinc-500">K</span>
+            <span class="text-sm text-zinc-400">Max move</span>
+            <input class="stash-filter-select" style="width:5rem" type="number" min="0" step="1" @bind="_maxQuoteMove" @bind:after="RefreshData" />
+            <span class="text-sm text-zinc-500">%</span>
+            <button class="stash-btn stash-btn-primary" @onclick="RefreshData">Refresh</button>
+            @if (_scan is not null)
+            {
+                <span class="text-xs text-zinc-600">
+                    Scanned @_scan.ItemsInspected/@_scan.ItemsAvailable items
+                    @if (_scan.ExaltedPerDivine is > 0)
+                    {
+                        <span> | @_scan.ExaltedPerDivine.Value.ToString("N1") ex/div</span>
+                    }
+                    @if (_scan.ChaosPerDivine is > 0)
+                    {
+                        <span> | @_scan.ChaosPerDivine.Value.ToString("N1") c/div</span>
+                    }
+                    <span> | Updated @_scan.ScannedAt.ToLocalTime().ToString("HH:mm:ss")</span>
+                </span>
+            }
+        </div>
+
+        @if (_error is not null)
+        {
+            <div class="text-red-400 text-sm mb-4">@_error</div>
+        }
+
+        @if (VisibleRoutes.Count > 0)
+        {
+            <h2 class="text-lg font-semibold text-zinc-200 mb-2">Routes</h2>
+            <div class="stash-table" style="margin-bottom: 1.5rem;">
+                <div class="stash-table-header">
+                    <span style="width:2rem;flex-shrink:0"></span>
+                    <span style="flex:1;min-width:0">Item</span>
+                    <span style="width:8rem;flex-shrink:0;text-align:right">Route</span>
+                    <span style="width:4.5rem;flex-shrink:0;text-align:right">Edge</span>
+                    <span style="width:6rem;flex-shrink:0;text-align:right">Profit</span>
+                    <span style="width:5rem;flex-shrink:0;text-align:right">Div/Gold</span>
+                    <span style="width:4.5rem;flex-shrink:0;text-align:right">Vol</span>
+                    <span style="width:4.5rem;flex-shrink:0;text-align:right">Move</span>
+                    <span style="width:5rem;flex-shrink:0;text-align:right">Gold</span>
+                    <span style="width:12rem;flex-shrink:0">Playbook</span>
+                </div>
+                @foreach (var opp in VisibleRoutes)
+                {
+                    <div class="stash-table-row" title="@($"{opp.Playbook} | est. gold {FormatGold(opp.EstimatedGoldCost)} | 24h move {opp.QuoteChangePercent:F1}%")">
+                        <span style="width:2rem;flex-shrink:0">
+                            @if (!string.IsNullOrEmpty(opp.ItemIcon))
+                            {
+                                <img src="@ResolveIcon(opp.ItemIcon)" class="stash-item-icon" alt="" />
+                            }
+                        </span>
+                        <span style="flex:1;min-width:0;overflow:hidden;line-height:1.15" class="text-zinc-200">
+                            <span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">@opp.ItemName</span>
+                            <span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" class="text-zinc-600 text-xs">@opp.Category</span>
+                        </span>
+                        <span style="width:8rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-zinc-400">@RouteLabel(opp)</span>
+                        <span style="width:4.5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-green-400 font-semibold">+@opp.ProfitPercent.ToString("F1")%</span>
+                        <span style="width:6rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-green-300">@FormatSignedCompact(opp.ProfitAmount) @CurrencyUnit(opp.TargetCurrencyName)</span>
+                        <span style="width:5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-amber-300">@FormatCompact(opp.DivinePer100KGold)</span>
+                        <span style="width:4.5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-zinc-400">@FormatCompact(opp.VolumeMin)</span>
+                        <span style="width:4.5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="@MoveClass(opp.QuoteChangePercent)">@FormatMove(opp.QuoteChangePercent)</span>
+                        <span style="width:5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-zinc-500">@FormatGold(opp.EstimatedGoldCost)</span>
+                        <span style="width:12rem;flex-shrink:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" class="text-zinc-300 text-xs">@opp.Playbook</span>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (VisibleRecipes.Count > 0)
+        {
+            <h2 class="text-lg font-semibold text-zinc-200 mb-2">Recipes</h2>
+            <div class="stash-table">
+                <div class="stash-table-header">
+                    <span style="width:2rem;flex-shrink:0"></span>
+                    <span style="flex:1;min-width:0">3-to-1 Recipe</span>
+                    <span style="width:5rem;flex-shrink:0;text-align:right">Profit</span>
+                    <span style="width:4.5rem;flex-shrink:0;text-align:right">Edge</span>
+                    <span style="width:5rem;flex-shrink:0;text-align:right">Vol</span>
+                </div>
+                @foreach (var recipe in VisibleRecipes)
+                {
+                    <div class="stash-table-row" title="@recipe.Playbook">
+                        <span style="width:2rem;flex-shrink:0">
+                            @if (!string.IsNullOrEmpty(recipe.HigherIcon))
+                            {
+                                <img src="@ResolveIcon(recipe.HigherIcon)" class="stash-item-icon" alt="" />
+                            }
+                        </span>
+                        <span style="flex:1;min-width:0;overflow:hidden;line-height:1.15" class="text-zinc-200">
+                            <span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">3 @recipe.LowerTierName -> @recipe.HigherTierName</span>
+                            <span style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" class="text-zinc-600 text-xs">@recipe.Category</span>
+                        </span>
+                        <span style="width:5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-green-400 font-semibold">+@recipe.ProfitDivine.ToString("F3") div</span>
+                        <span style="width:4.5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-green-300">+@recipe.ProfitPercent.ToString("F0")%</span>
+                        <span style="width:5rem;flex-shrink:0;text-align:right;white-space:nowrap" class="text-zinc-400">@FormatCompact(recipe.VolumeMin)</span>
+                    </div>
+                }
+            </div>
+        }
+
+        @if (_scan is not null && VisibleRoutes.Count == 0 && VisibleRecipes.Count == 0)
+        {
+            <div class="text-zinc-500 text-sm">No arbitrage above the current threshold.</div>
+        }
+    }
+</div>
+
+@code {
+    private string _league = string.Empty;
+    private string _startingCurrency = "Exalted Orb";
+    private string _targetCurrency = "Divine Orb";
+    private double _minVolume = 10.0;
+    private double _maxGoldK = 100.0;
+    private double _maxQuoteMove = 35.0;
+    private bool _loading;
+    private string? _error;
+    private CurrencyArbitrageSnapshot? _scan;
+    private CancellationTokenSource? _loadCts;
+    private bool _loadRequested;
+    private bool _loadStarted;
+    private bool _disposed;
+    private int _loadVersion;
+
+    private IReadOnlyList<string> CurrencyOptions
+    {
+        get
+        {
+            var options = new List<string> { _startingCurrency, _targetCurrency, "Exalted Orb", "Divine Orb", "Chaos Orb" };
+            if (_scan is not null)
+                options.AddRange(_scan.AvailableCurrencies);
+
+            return options
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(CurrencySortRank)
+                .ThenBy(c => c, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    private IReadOnlyList<CurrencyArbitrageOpportunity> VisibleRoutes =>
+        _scan?.Opportunities.Take(24).ToList() ?? [];
+
+    private IReadOnlyList<CurrencyArbitrageRecipe> VisibleRecipes =>
+        _scan?.Recipes.Take(12).ToList() ?? [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var setting = await DbContext.Settings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Key == "SelectedLeague");
+        if (setting is not null)
+            _league = setting.Value;
+
+        if (!string.IsNullOrEmpty(_league))
+            _loadRequested = true;
+    }
+
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_loadRequested && !_loadStarted)
+        {
+            _loadStarted = true;
+            _ = StartLoadData();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private async Task RefreshData()
+    {
+        await StartLoadData();
+    }
+
+    private Task StartLoadData()
+    {
+        if (_disposed || string.IsNullOrEmpty(_league))
+            return Task.CompletedTask;
+
+        _loadCts?.Cancel();
+        _loadCts = new CancellationTokenSource();
+        var version = ++_loadVersion;
+        return LoadData(_league, version, _loadCts.Token);
+    }
+
+    private async Task LoadData(string league, int version, CancellationToken ct)
+    {
+        _loading = true;
+        _error = null;
+        await InvokeRenderAsync();
+        await Task.Delay(1, ct);
+
+        try
+        {
+            var scan = await CurrencyArbitrageScanner.ScanAsync(
+                league,
+                new CurrencyArbitrageOptions
+                {
+                    StartingCurrency = _startingCurrency,
+                    TargetCurrency = _targetCurrency,
+                    MinProfitPercent = 15.0,
+                    MinVolume = Math.Max(0.0, _minVolume),
+                    MaxGoldCost = _maxGoldK <= 0 ? 0.0 : _maxGoldK * 1000.0,
+                    MaxQuoteChangePercent = Math.Max(0.0, _maxQuoteMove),
+                    MaxResults = 36,
+                    MaxItemsToInspect = 500,
+                    MaxConcurrentQuoteRequests = 6
+                },
+                ct);
+
+            if (_disposed || ct.IsCancellationRequested || version != _loadVersion)
+                return;
+
+            _scan = scan;
+            _startingCurrency = scan.StartingCurrency;
+            _targetCurrency = scan.TargetCurrency;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            if (!_disposed && version == _loadVersion)
+                _error = $"Failed to scan arbitrage: {ex.Message}";
+        }
+        finally
+        {
+            if (!_disposed && version == _loadVersion)
+            {
+                _loading = false;
+                await InvokeRenderAsync();
+            }
+        }
+    }
+
+    private Task InvokeRenderAsync() =>
+        _disposed ? Task.CompletedTask : InvokeAsync(StateHasChanged);
+
+    private static string ResolveIcon(string url)
+    {
+        if (url.StartsWith('/'))
+            return $"https://web.poecdn.com{url}";
+        return url;
+    }
+
+    private static string FormatCompact(double value)
+    {
+        if (value >= 1000) return $"{value / 1000.0:N1}K";
+        if (value >= 100) return value.ToString("N0");
+        if (value >= 10) return value.ToString("N1");
+        if (value >= 1) return value.ToString("N2");
+        if (value > 0) return value.ToString("N3");
+        return "--";
+    }
+
+    private static string FormatSignedCompact(double value)
+    {
+        if (Math.Abs(value) < 0.00001)
+            return "0";
+
+        var sign = value > 0 ? "+" : "-";
+        return $"{sign}{FormatCompact(Math.Abs(value))}";
+    }
+
+    private static string FormatGold(double value)
+    {
+        if (value >= 1_000_000) return $"{value / 1_000_000.0:N1}M";
+        if (value >= 1000) return $"{value / 1000.0:N0}K";
+        if (value > 0) return value.ToString("N0");
+        return "--";
+    }
+
+    private static string FormatMove(double value) =>
+        value > 0 ? $"{value:N0}%" : "--";
+
+    private static string MoveClass(double value) =>
+        value >= 30 ? "text-amber-300" : "text-zinc-500";
+
+    private static string RouteLabel(CurrencyArbitrageOpportunity opportunity) =>
+        !string.IsNullOrWhiteSpace(opportunity.RouteLabel)
+            ? opportunity.RouteLabel
+            : opportunity.RouteKind.Equals("exalted", StringComparison.OrdinalIgnoreCase)
+            ? "Div -> Item -> Ex"
+            : "Div -> Item -> C";
+
+    private static int CurrencySortRank(string currency)
+    {
+        if (currency.Equals("Exalted Orb", StringComparison.OrdinalIgnoreCase)) return 100;
+        if (currency.Equals("Divine Orb", StringComparison.OrdinalIgnoreCase)) return 99;
+        if (currency.Equals("Chaos Orb", StringComparison.OrdinalIgnoreCase)) return 98;
+        if (currency.Contains("annul", StringComparison.OrdinalIgnoreCase)) return 97;
+        return 0;
+    }
+
+    private static string CurrencyUnit(string name)
+    {
+        if (name.Equals("Divine Orb", StringComparison.OrdinalIgnoreCase)) return "div";
+        if (name.Equals("Exalted Orb", StringComparison.OrdinalIgnoreCase)) return "ex";
+        if (name.Equals("Chaos Orb", StringComparison.OrdinalIgnoreCase)) return "c";
+        if (name.Contains("annul", StringComparison.OrdinalIgnoreCase)) return "annul";
+        return name.Replace(" Orb", "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+    }
+}
