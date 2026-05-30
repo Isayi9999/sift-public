@@ -184,11 +184,17 @@ public partial class GggStatDataService : IStatDataService
     [GeneratedRegex(@"\s*\((augmented|crafted|desecrated|implicit|enchant|fractured|rune|mutated)\)\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex TagSuffix();
 
+    [GeneratedRegex(@"(?<=\d)\([+-]?\d+(?:\.\d+)?-[+-]?\d+(?:\.\d+)?\)")]
+    private static partial Regex InlineRollRange();
+
     [GeneratedRegex(@"^Has\s+([+-]?\d+(?:\.\d+)?)\s+Charm\s+Slots$", RegexOptions.IgnoreCase)]
     private static partial Regex CharmSlotsPlural();
 
-    private static string NormalizeCopiedStatText(string text) =>
-        CharmSlotsPlural().Replace(text, "Has $1 Charm Slot");
+    private static string NormalizeCopiedStatText(string text)
+    {
+        var withoutRollRanges = InlineRollRange().Replace(text, string.Empty);
+        return CharmSlotsPlural().Replace(withoutRollRanges, "Has $1 Charm Slot");
+    }
 
     private static double? ParseValue(Match match)
     {

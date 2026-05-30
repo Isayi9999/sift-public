@@ -116,6 +116,39 @@ public class GggStatDataServiceTests
         Assert.Equal(8, result.Value);
     }
 
+    [Theory]
+    [InlineData("Adds 4(1-8) to 130(128-162) Lightning Damage", "explicit.stat_lightning_damage", 4)]
+    [InlineData("+25(25-27) to Strength", "explicit.stat_strength", 25)]
+    [InlineData("Leeches 7.39(7-7.9)% of Physical Damage as Mana", "explicit.stat_mana_leech", 7.39)]
+    public async Task ResolveModText_InlineCopiedRollRanges_MatchesTradeStats(
+        string modText,
+        string expectedStatId,
+        double expectedValue)
+    {
+        var service = CreateService(InlineRangeTradeStatsJson);
+        await service.InitializeAsync();
+
+        var result = service.ResolveModText(modText);
+
+        Assert.NotNull(result);
+        Assert.Equal(expectedStatId, result.StatId);
+        Assert.NotNull(result.Value);
+        Assert.Equal(expectedValue, result.Value.Value, 2);
+    }
+
+    [Fact]
+    public async Task ResolveModText_DesecratedSuffixAfterInlineRollRange_PrefersDesecratedTradeStat()
+    {
+        var service = CreateService(InlineRangeTradeStatsJson);
+        await service.InitializeAsync();
+
+        var result = service.ResolveModText("117(101-121)% increased Grenade Damage (desecrated)");
+
+        Assert.NotNull(result);
+        Assert.Equal("desecrated.stat_grenade_damage", result.StatId);
+        Assert.Equal(117, result.Value);
+    }
+
     [Fact]
     public async Task ResolveModText_NoMatch_ReturnsNull()
     {
@@ -240,6 +273,23 @@ public class GggStatDataServiceTests
                         { "id": "explicit.stat_spell_dmg", "text": "#% increased Spell Damage", "type": "explicit" },
                         { "id": "explicit.stat_armour", "text": "+# to Armour", "type": "explicit" },
                         { "id": "explicit.stat_evasion", "text": "+# to Evasion Rating", "type": "explicit" }
+                    ]
+                }
+            ]
+        }
+        """;
+
+    private const string InlineRangeTradeStatsJson = """
+        {
+            "result": [
+                {
+                    "label": "Explicit",
+                    "entries": [
+                        { "id": "explicit.stat_lightning_damage", "text": "Adds # to # Lightning Damage", "type": "explicit" },
+                        { "id": "explicit.stat_strength", "text": "+# to Strength", "type": "explicit" },
+                        { "id": "explicit.stat_mana_leech", "text": "Leeches #% of Physical Damage as Mana", "type": "explicit" },
+                        { "id": "explicit.stat_grenade_damage", "text": "#% increased Grenade Damage", "type": "explicit" },
+                        { "id": "desecrated.stat_grenade_damage", "text": "#% increased Grenade Damage", "type": "explicit" }
                     ]
                 }
             ]

@@ -96,7 +96,7 @@ public partial class ItemParser : IItemParser
             }
             else if (IsModSection(section))
             {
-                if (itemLevelSectionIndex < 0 || i < itemLevelSectionIndex)
+                if (IsImplicitModifierSection(section) || itemLevelSectionIndex < 0 || i < itemLevelSectionIndex)
                 {
                     implicitModSections.Add(section);
                 }
@@ -111,9 +111,9 @@ public partial class ItemParser : IItemParser
             RemoveUniqueFlavourText(explicitModSections);
 
         foreach (var section in implicitModSections)
-            implicitMods.AddRange(section.Where(l => !string.IsNullOrWhiteSpace(l)));
+            AddParsedModLines(implicitMods, section);
         foreach (var section in explicitModSections)
-            explicitMods.AddRange(section.Where(l => !string.IsNullOrWhiteSpace(l)));
+            AddParsedModLines(explicitMods, section);
 
         return new ParsedItem
         {
@@ -250,6 +250,12 @@ public partial class ItemParser : IItemParser
         {
             if (line.StartsWith("Level:"))
                 return ExtractNumber(line);
+            if (line.StartsWith("Requires:"))
+            {
+                var match = RequiresLevelPattern().Match(line);
+                if (match.Success && int.TryParse(match.Groups[1].Value, out var level))
+                    return level;
+            }
         }
         return null;
     }
@@ -286,6 +292,68 @@ public partial class ItemParser : IItemParser
                && first != "Corrupted"
                && first != "Unidentified"
                && first != "Mirrored";
+    }
+
+    private static bool IsImplicitModifierSection(List<string> section)
+    {
+        foreach (var line in section)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            return TryParseModifierMetadataTag(line, out var tag) && tag == "implicit";
+        }
+
+        return false;
+    }
+
+    private static void AddParsedModLines(List<string> target, List<string> section)
+    {
+        string? activeTag = null;
+
+        foreach (var line in section)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            if (TryParseModifierMetadataTag(line, out var tag))
+            {
+                activeTag = tag;
+                continue;
+            }
+
+            target.Add(AppendModifierTag(line, activeTag));
+        }
+    }
+
+    private static bool TryParseModifierMetadataTag(string line, out string? tag)
+    {
+        tag = null;
+        if (!line.StartsWith('{') || !line.EndsWith('}'))
+            return false;
+
+        var metadata = line[1..^1].Trim();
+        tag = metadata switch
+        {
+            var text when text.Contains("Desecrated", StringComparison.OrdinalIgnoreCase) => "desecrated",
+            var text when text.Contains("Implicit Modifier", StringComparison.OrdinalIgnoreCase) => "implicit",
+            var text when text.Contains("Crafted", StringComparison.OrdinalIgnoreCase) => "crafted",
+            var text when text.Contains("Fractured", StringComparison.OrdinalIgnoreCase) => "fractured",
+            var text when text.Contains("Enchant", StringComparison.OrdinalIgnoreCase) => "enchant",
+            var text when text.Contains("Rune", StringComparison.OrdinalIgnoreCase) => "rune",
+            var text when text.Contains("Mutated", StringComparison.OrdinalIgnoreCase) => "mutated",
+            _ => null
+        };
+
+        return true;
+    }
+
+    private static string AppendModifierTag(string line, string? tag)
+    {
+        if (tag is null || TagSuffixPattern().IsMatch(line))
+            return line;
+
+        return $"{line} ({tag})";
     }
 
     private static void RemoveUniqueFlavourText(List<List<string>> explicitModSections)
@@ -339,6 +407,12 @@ public partial class ItemParser : IItemParser
 
     [GeneratedRegex(@"\d+")]
     private static partial Regex NumberPattern();
+
+    [GeneratedRegex(@"Requires:\s*Level\s+(\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex RequiresLevelPattern();
+
+    [GeneratedRegex(@"\s*\((augmented|crafted|desecrated|implicit|enchant|fractured|rune|mutated)\)\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex TagSuffixPattern();
 
     [GeneratedRegex(@"Tier\s+(\d+)")]
     private static partial Regex MapTierPattern();

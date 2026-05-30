@@ -302,4 +302,69 @@ public class ItemParserTests
         Assert.NotNull(item);
         Assert.Equal(15, item.Quality);
     }
+
+    [Fact]
+    public void Parse_AdvancedCopyFormat_StripsModifierMetadataAndTagsTypedMods()
+    {
+        var text = """
+            Item Class: Crossbows
+            Rarity: Rare
+            Glyph Core
+            Cannonade Crossbow
+            --------
+            Quality: +20% (augmented)
+            Physical Damage: 28-108 (augmented)
+            Elemental Damage: 73-94 (cold), 6-190 (lightning)
+            Critical Hit Chance: 5.00%
+            Attacks per Second: 1.80 (augmented)
+            Reload Time: 0.69 (augmented)
+            --------
+            Requires: Level 59, 58 Str, 58 Dex
+            --------
+            Sockets: S S 
+            --------
+            Item Level: 66
+            --------
+            Adds 2 to 60 Lightning Damage (rune)
+            --------
+            { Implicit Modifier }
+            Grenade Skills Fire an additional Projectile
+            --------
+            { Prefix Modifier "Shocking" (Tier: 4) — Damage, Elemental, Lightning, Attack }
+            Adds 4(1-8) to 130(128-162) Lightning Damage
+            { Prefix Modifier "Polar" (Tier: 3) — Damage, Elemental, Cold, Attack }
+            Adds 73(60-80) to 94(92-121) Cold Damage
+            { Desecrated Prefix Modifier "Amanamu's" (Tier: 1) — Damage }
+            117(101-121)% increased Grenade Damage
+            29(20-30)% increased Grenade Duration
+            { Suffix Modifier "of the Goliath" (Tier: 3) — Attribute }
+            +25(25-27) to Strength
+            { Suffix Modifier "of the Drought" (Tier: 2) — Mana, Physical, Attack }
+            Leeches 7.39(7-7.9)% of Physical Damage as Mana
+            { Suffix Modifier "of Ease" (Tier: 4) — Attack, Speed }
+            9(8-10)% increased Attack Speed
+            """;
+
+        var item = _parser.Parse(text);
+
+        Assert.NotNull(item);
+        Assert.Equal("Crossbows", item.ItemClass);
+        Assert.Equal(ItemRarity.Rare, item.Rarity);
+        Assert.Equal("Glyph Core", item.Name);
+        Assert.Equal("Cannonade Crossbow", item.TypeLine);
+        Assert.Equal(66, item.ItemLevel);
+        Assert.Equal(59, item.RequiredLevel);
+        Assert.Equal(2, item.Sockets);
+        Assert.Equal(20, item.Quality);
+        Assert.Contains("Grenade Skills Fire an additional Projectile (implicit)", item.ImplicitMods);
+        Assert.Contains("Adds 2 to 60 Lightning Damage (rune)", item.ExplicitMods);
+        Assert.Contains("Adds 4(1-8) to 130(128-162) Lightning Damage", item.ExplicitMods);
+        Assert.Contains("Adds 73(60-80) to 94(92-121) Cold Damage", item.ExplicitMods);
+        Assert.Contains("117(101-121)% increased Grenade Damage (desecrated)", item.ExplicitMods);
+        Assert.Contains("29(20-30)% increased Grenade Duration (desecrated)", item.ExplicitMods);
+        Assert.Contains("+25(25-27) to Strength", item.ExplicitMods);
+        Assert.Contains("Leeches 7.39(7-7.9)% of Physical Damage as Mana", item.ExplicitMods);
+        Assert.Contains("9(8-10)% increased Attack Speed", item.ExplicitMods);
+        Assert.DoesNotContain(item.ImplicitMods.Concat(item.ExplicitMods), mod => mod.StartsWith('{'));
+    }
 }
